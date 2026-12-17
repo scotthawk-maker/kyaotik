@@ -683,7 +683,7 @@ fn getTimestampNs() u64 {
         return @intCast((c * 1_000_000_000) / f);
     } else {
         var ts: std.posix.timespec = undefined;
-        std.posix.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts) catch return 0;
+        if (std.posix.system.clock_gettime(.MONOTONIC, &ts) != 0) return 0;
         return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
     }
 }
@@ -2203,7 +2203,8 @@ test "Two-Daemon Integration: Wire-Level Policy Gossip & Zero-In-Process Sync" {
         // Node L1 sends policy packet over physical loopback UDP socket
         try daemonL1.sendPolicyTo([_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }, 19482, &policy_pkt, 3000);
 
-        std.time.sleep(10 * std.time.ns_per_ms);
+        const nap: std.posix.timespec = .{ .sec = 0, .nsec = 10 * std.time.ns_per_ms };
+        _ = std.posix.system.nanosleep(&nap, null);
 
         // Node L2 polls off physical loopback UDP socket
         const udp_ingress = try daemonL2.pollIncoming(3010);
