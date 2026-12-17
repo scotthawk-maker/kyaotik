@@ -198,6 +198,8 @@ pub fn build(b: *std.Build) void {
     const tests = b.addTest(.{
         .root_module = test_mod,
         .filters = if (test_filter) |f| &.{f} else &.{},
+        // Zig's own x86 backend (the Linux Debug default) rejects some of the kernel's inline asm.
+        .use_llvm = true,
     });
     // Tests build HttpServer on the stack (16 TCP slots x 256 KiB rx_buf, copied by init); the kernel keeps it static.
     tests.stack_size = 64 * 1024 * 1024;
@@ -211,6 +213,8 @@ pub fn build(b: *std.Build) void {
     const inline_tests = b.addTest(.{
         .root_module = kaos_full_mod,
         .filters = if (test_filter) |f| &.{f} else &.{},
+        // Zig's own x86 backend (the Linux Debug default) rejects some of the kernel's inline asm.
+        .use_llvm = true,
     });
     const run_inline_tests = b.addRunArtifact(inline_tests);
     const inline_step = b.step("test-inline", "Run the inline test blocks inside the kernel source files");
@@ -314,7 +318,7 @@ pub fn build(b: *std.Build) void {
     b.step("image", "Build kaos.img (MBR + FAT32 ESP + KaOS metadata + Reese in slot 1)").dependOn(&run_image.step);
     const image_test_mod = b.createModule(.{ .root_source_file = b.path("tools/kaos_image.zig"), .target = target, .optimize = optimize });
     image_test_mod.addImport("kaos", kaos_full_mod);
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = image_test_mod })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = image_test_mod, .use_llvm = true })).step);
     // Forge curriculum judge: zig build astra-eval -- --tasks tasks.jsonl [--out results.jsonl] [--vm astra-zig]
     const astra_eval_mod = b.createModule(.{ .root_source_file = b.path("tools/astra_eval.zig"), .target = b.graph.host, .optimize = .ReleaseSafe });
     astra_eval_mod.addImport("kaos", kaos_full_mod);
@@ -332,11 +336,11 @@ pub fn build(b: *std.Build) void {
     b.step("reese-host", "Run the kernel Reese decoder on the host (tok | logits | gen)").dependOn(&run_reese_host.step);
     const astra_eval_test_mod = b.createModule(.{ .root_source_file = b.path("tools/astra_eval.zig"), .target = target, .optimize = optimize });
     astra_eval_test_mod.addImport("kaos", kaos_full_mod);
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = astra_eval_test_mod })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = astra_eval_test_mod, .use_llvm = true })).step);
     const mdns_test_mod = b.createModule(.{ .root_source_file = b.path("src/kernel/mdns.zig"), .target = target, .optimize = optimize });
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mdns_test_mod })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = mdns_test_mod, .use_llvm = true })).step);
     const kosta_test_mod = b.createModule(.{ .root_source_file = b.path("src/kernel/kosta.zig"), .target = target, .optimize = optimize });
-    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = kosta_test_mod })).step);
+    test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = kosta_test_mod, .use_llvm = true })).step);
 
     // zig build appliance: .kz drift guard + full test suite + UEFI image.
     const appliance_step = b.step("appliance", "Build the standalone AI appliance BOOTX64.EFI (kz drift guard, tests)");
