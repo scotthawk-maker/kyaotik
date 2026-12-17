@@ -1,0 +1,472 @@
+// --- wal_logger.kz ---
+// wal_logger.kz - Crash-Consistent NVMe SSD WAL Controller in KaOS-Z
+
+hardware device WalEngine @ 0xFE000000 {
+    reg STATUS   : u32 @ 0x001C;
+    reg RESET    : u32 @ 0x0014;
+    reg SQ0_TDBL : u32 @ 0x1000;
+    reg CQ0_HDBL : u32 @ 0x1004;
+
+    action submit_entry(tail: u32) {
+        SQ0_TDBL = tail;
+    }
+
+    query is_ready() -> bool {
+        return (STATUS & 0x00000001) != 0;
+    }
+}
+
+buffer Sector512 WalHeader @ 0x02000000 {
+    align: 4096;
+    size: 512;
+    wal_replicate: true;
+}
+
+// --- test_device.kz ---
+// test_device.kz - KaOS-Z bare metal hardware module
+
+hardware device GpuEngine @ 0xFD000000 {
+    reg PGRAPH_STAT  : u32 @ 0x400700;
+    reg PGRAPH_INTR  : u32 @ 0x400100;
+    reg SM_DISPATCH  : u32 @ 0x419EA0;
+    reg SM0_INST     : u32 @ 0x504720;
+
+    action reset() {
+        PGRAPH_INTR = 0xFFFFFFFF;
+        SM_DISPATCH = 1;
+    }
+
+    query is_busy() -> bool {
+        return (PGRAPH_STAT & 0x00000001) != 0;
+    }
+}
+
+buffer RingBuffer QmdRing @ 0x01006000 {
+    align: 4096;
+    size: 256;
+    wal_replicate: true;
+}
+
+// --- fch_watchdog.kz ---
+// KaOS-Z Hardware Driver #1 (Easiest Tier): AMD FCH Chipset Watchdog
+// Converted from kaos-os/src/kernel/watchdog.zig (sp5100_tco efch_mmio path)
+// Verified on Minisforum BD795M (AMD Zen 4 FCH SMBus 1022:790B)
+
+hardware device AmdFchPm @ 0xFED80300 {
+    reg DECODEEN    : u8 @ 0x00;
+    reg DECODEEN3   : u8 @ 0x03;
+    reg ISACONTROL  : u8 @ 0x04;
+
+    action enable_wdt_decode() {
+        // Set EFCH_PM_DECODEEN_WDT_TMREN (0x80)
+        DECODEEN = DECODEEN | 0x80;
+        // Clear EFCH_PM_WATCHDOG_DISABLE (0x0C) and set 1-second resolution (0x03)
+        DECODEEN3 = (DECODEEN3 & 0xF3) | 0x03;
+    }
+
+    query is_decoded() -> bool {
+        return (DECODEEN & 0x80) != 0;
+    }
+}
+
+hardware device AmdFchWdt @ 0xFEB00000 {
+    reg WDT_CTRL    : u32 @ 0x00;
+    reg WDT_COUNT   : u32 @ 0x04;
+
+    action arm(seconds: u32) {
+        WDT_COUNT = seconds;
+        // Clear WDT_ACTION_POWEROFF (bit 2 = 0x04), set WDT_START_STOP (bit 0 = 0x01)
+        WDT_CTRL = (WDT_CTRL & 0xFFFFFFFB) | 0x01;
+        // Pulse WDT_TRIGGER (bit 7 = 0x80) to load count and start
+        WDT_CTRL = WDT_CTRL | 0x80;
+    }
+
+    action kick() {
+        // Pulse WDT_TRIGGER (0x80)
+        WDT_CTRL = WDT_CTRL | 0x80;
+    }
+
+    action disarm() {
+        // Clear WDT_START_STOP (bit 0)
+        WDT_CTRL = WDT_CTRL & 0xFFFFFFFE;
+    }
+
+    query fired_at_boot() -> bool {
+        // Check WDT_FIRED (bit 1 = 0x02)
+        return (WDT_CTRL & 0x02) != 0;
+    }
+
+    query read_remaining() -> u32 {
+        return WDT_COUNT;
+    }
+}
+
+// --- nvme_doorbell.kz ---
+// KaOS-Z Hardware Driver #2 (Storage Tier): NVMe BAR0 Doorbell & Admin Queue Engine
+// Converted from kaos-os/src/kernel/nvme.zig
+// Page-aligned 4KB DMA Submission/Completion Rings + Direct BAR0 Doorbell Dispatch
+
+buffer AdminSqRing NvmeAdminSq @ 0x00200000 {
+    align: 4096;
+    size: 4096; // 64 entries * 64 bytes
+    wal_replicate: false;
+}
+
+buffer AdminCqRing NvmeAdminCq @ 0x00201000 {
+    align: 4096;
+    size: 4096; // 64 entries * 16 bytes
+    wal_replicate: false;
+}
+
+hardware device NvmeController @ 0xFE600000 {
+    reg CAP         : u64 @ 0x0000;
+    reg VS          : u32 @ 0x0008;
+    reg INTMS       : u32 @ 0x000C;
+    reg INTMC       : u32 @ 0x0010;
+    reg CC          : u32 @ 0x0014;
+    reg CSTS        : u32 @ 0x001C;
+    reg AQA         : u32 @ 0x0024;
+    reg ASQ         : u64 @ 0x0028;
+    reg ACQ         : u64 @ 0x0030;
+    reg SQ0TDBL     : u32 @ 0x1000;
+    reg CQ0HDBL     : u32 @ 0x1004;
+
+    action disable_controller() {
+        // Clear CC.EN (bit 0)
+        CC = CC & 0xFFFFFFFE;
+    }
+
+    action init_admin_queues(sq_phys: u64, cq_phys: u64) {
+        // Mask all interrupts for pure Ring-0 polling
+        INTMS = 0xFFFFFFFF;
+        // 64 entries (0-based = 63 = 0x003F) for both ACQS [27:16] and ASQS [11:0]
+        AQA = 0x003F003F;
+        ASQ = sq_phys;
+        ACQ = cq_phys;
+        // Enable controller: IOSQES=6 (64B), IOCQES=4 (16B), EN=1 -> 0x00460001
+        CC = 0x00460001;
+    }
+
+    action ring_admin_sq_doorbell(tail: u32) {
+        SQ0TDBL = tail;
+    }
+
+    query is_ready() -> bool {
+        // Check CSTS.RDY (bit 0)
+        return (CSTS & 0x00000001) != 0;
+    }
+}
+
+// --- nic_rtl8125.kz ---
+// KaOS-Z Hardware Driver #3 (Network Tier): Realtek RTL8125 2.5GbE PCIe NIC
+// Converted from kaos-os/src/kernel/net.zig (Universal Plug-and-Play 2.5GbE Engine)
+// Page-aligned RX/TX DMA Descriptor Rings + Direct TxPoll @ 0x90 Doorbell
+
+buffer RxRing Rtl8125RxRing @ 0x00300000 {
+    align: 4096;
+    size: 4096; // 256 descriptors * 16 bytes
+    wal_replicate: false;
+}
+
+buffer TxRing Rtl8125TxRing @ 0x00301000 {
+    align: 4096;
+    size: 4096; // 256 descriptors * 16 bytes
+    wal_replicate: false;
+}
+
+hardware device Rtl8125Nic @ 0xFE500000 {
+    reg TNPDS       : u64 @ 0x0020; // Transmit Normal Priority Descriptors
+    reg CR          : u8  @ 0x0037; // Command Register (Bit 4=RST, Bit 3=RE, Bit 2=TE)
+    reg IMR         : u32 @ 0x0038; // Interrupt Mask Register (32-bit on RTL8125)
+    reg ISR         : u32 @ 0x003C; // Interrupt Status Register (32-bit W1C)
+    reg TCR         : u32 @ 0x0040; // Transmit Configuration Register
+    reg RCR         : u32 @ 0x0044; // Receive Configuration Register
+    reg TXPOLL      : u16 @ 0x0090; // RTL8125 2.5GbE TX Doorbell (Bit 0 = NPQ)
+    reg RDSAR_LO    : u32 @ 0x00E4; // Receive Descriptor Start Address Low (4-byte aligned)
+    reg RDSAR_HI    : u32 @ 0x00E8; // Receive Descriptor Start Address High
+
+    action soft_reset() {
+        // Assert CR.RST (0x10)
+        CR = 0x10;
+    }
+
+    action init_rings(rx_phys_lo: u32, rx_phys_hi: u32, tx_phys: u64) {
+        // Mask interrupts for pure Ring-0 zero-jitter polling, clear pending ISR
+        IMR = 0x00000000;
+        ISR = 0xFFFFFFFF;
+        RDSAR_LO = rx_phys_lo;
+        RDSAR_HI = rx_phys_hi;
+        TNPDS = tx_phys;
+        // Enable Broadcast/Multicast/Physical Match + unlimited DMA burst
+        RCR = 0x0000E70E;
+        TCR = 0x03000700;
+        // Enable Receiver (Bit 3 = 0x08) and Transmitter (Bit 2 = 0x04) -> 0x0C
+        CR = 0x0C;
+    }
+
+    action kick_tx_doorbell() {
+        // Write 16-bit BIT(0) to TxPoll_8125 at 0x90
+        TXPOLL = 0x0001;
+    }
+
+    action ack_interrupts() {
+        ISR = 0xFFFFFFFF;
+    }
+
+    query is_reset_done() -> bool {
+        return (CR & 0x10) == 0;
+    }
+}
+
+// --- nic_e1000.kz ---
+// KaOS-Z Hardware Driver #4 (Network Tier): Intel e1000 / 82579LM / I225-V NIC
+// Converted from kaos-os/src/kernel/net.zig (OptiPlex 7050 Micro & Xeon Z420 NIC Engine)
+// Includes Intel ME/AMT ownership handoff (CTRL_EXT_DRV_LOAD) & 4KB RX/TX DMA Rings
+
+buffer RxRing E1000RxRing @ 0x00400000 {
+    align: 4096;
+    size: 4096; // 256 descriptors * 16 bytes
+    wal_replicate: false;
+}
+
+buffer TxRing E1000TxRing @ 0x00401000 {
+    align: 4096;
+    size: 4096; // 256 descriptors * 16 bytes
+    wal_replicate: false;
+}
+
+hardware device IntelE1000 @ 0xF7D00000 {
+    reg CTRL        : u32 @ 0x0000; // Device Control (SLU = 1<<6, RST = 1<<26)
+    reg STATUS      : u32 @ 0x0008; // Device Status (FD = 1<<0, LU = 1<<1)
+    reg CTRL_EXT    : u32 @ 0x0018; // Extended Control (DRV_LOAD = 1<<28 claims NIC from Intel ME)
+    reg ICR         : u32 @ 0x00C0; // Interrupt Cause Read
+    reg RCTL        : u32 @ 0x0100; // Receive Control
+    reg TCTL        : u32 @ 0x0400; // Transmit Control
+    reg TIPG        : u32 @ 0x0410; // Transmit Inter-Packet Gap
+    reg RDBAL       : u32 @ 0x2800; // RX Descriptor Base Low
+    reg RDBAH       : u32 @ 0x2804; // RX Descriptor Base High
+    reg RDLEN       : u32 @ 0x2808; // RX Descriptor Length
+    reg RDH         : u32 @ 0x2810; // RX Descriptor Head
+    reg RDT         : u32 @ 0x2818; // RX Descriptor Tail Doorbell
+    reg TDBAL       : u32 @ 0x3800; // TX Descriptor Base Low
+    reg TDBAH       : u32 @ 0x3804; // TX Descriptor Base High
+    reg TDLEN       : u32 @ 0x3808; // TX Descriptor Length
+    reg TDH         : u32 @ 0x3810; // TX Descriptor Head
+    reg TDT         : u32 @ 0x3818; // TX Descriptor Tail Doorbell
+
+    action claim_from_intel_me() {
+        // Set CTRL_EXT_DRV_LOAD (1 << 28 = 0x10000000) and CTRL_SLU (1 << 6 = 0x40)
+        CTRL_EXT = CTRL_EXT | 0x10000000;
+        CTRL = CTRL | 0x00000040;
+    }
+
+    action init_dma_rings(rx_lo: u32, tx_lo: u32) {
+        RDBAL = rx_lo;
+        RDBAH = 0;
+        RDLEN = 4096;
+        RDH = 0;
+        RDT = 255;
+
+        TDBAL = tx_lo;
+        TDBAH = 0;
+        TDLEN = 4096;
+        TDH = 0;
+        TDT = 0;
+
+        // Enable RX (EN | BAM | SECRC = 0x04008002) and TX (EN | PSP | CT | COLD = 0x000400FA)
+        RCTL = 0x04008002;
+        TCTL = 0x000400FA;
+        TIPG = 0x0060200A;
+    }
+
+    action ring_tx_doorbell(tail: u32) {
+        TDT = tail;
+    }
+
+    query is_link_up() -> bool {
+        // Check STATUS_LU (bit 1 = 0x02)
+        return (STATUS & 0x00000002) != 0;
+    }
+}
+
+// --- volta_gpfifo.kz ---
+// KaOS-Z Hardware Driver #5 (GPU Compute Tier): NVIDIA Volta GV100 Ring-0 GPFIFO & Subcontext PDB
+// Converted from kaos-os/src/kernel/gpfifo.zig + golden trace (mmio_full_gv100.txt.gz)
+// Includes Subcontext PDB validity mask (+0x298 = 0x3), +0x0AC GR context bind, & 0x810090 Doorbell
+
+buffer GpfifoRing VoltaGpfifoRing @ 0x01003000 {
+    align: 4096;
+    size: 8192; // 1024 entries * 8 bytes
+    wal_replicate: false;
+}
+
+buffer QmdBuffer VoltaQmdV02 @ 0x01006000 {
+    align: 4096;
+    size: 256; // 64-dword QMDv02 descriptor
+    wal_replicate: true;
+}
+
+hardware device VoltaInstBlock @ 0x01000000 {
+    reg CHAN_INFO       : u32 @ 0x00AC; // NV_RAMFC_SET_CHANNEL_INFO (Bit 16 = GR_CTX bind)
+    reg PDB_CFG_LO      : u32 @ 0x0200; // Root Page Directory Base Low
+    reg PDB_CFG_HI      : u32 @ 0x0204; // Root Page Directory Base High
+    reg GR_CTX_LO       : u32 @ 0x0210; // Graphics Context Pointer Low
+    reg GR_CTX_HI       : u32 @ 0x0214; // Graphics Context Pointer High
+    reg SC_VALID_LO     : u32 @ 0x0298; // Volta Subcontext PDB Valid Mask [31:0]
+    reg SC0_PDB_LO      : u32 @ 0x02A0; // Subcontext 0 (VEID 0) PDB Low
+    reg SC0_PDB_HI      : u32 @ 0x02A4; // Subcontext 0 (VEID 0) PDB High
+
+    action bind_subcontext_and_grctx(pdb_lo: u32, grctx_lo: u32) {
+        PDB_CFG_LO = pdb_lo;
+        PDB_CFG_HI = 0;
+        SC0_PDB_LO = pdb_lo;
+        SC0_PDB_HI = 0;
+        // Enable Subcontext 0 & 1 validity mask (0x00000003) per vmmgv100.c
+        SC_VALID_LO = 0x00000003;
+        // Bind GR_CTX with bit 0 = 1 and set +0x0AC = 0x00030000 per gv100.c
+        GR_CTX_LO = grctx_lo | 0x00000001;
+        GR_CTX_HI = 0;
+        CHAN_INFO = 0x00030000;
+    }
+}
+
+hardware device VoltaBar0 @ 0xFD000000 {
+    reg RUNLIST_BASE    : u32 @ 0x002270;
+    reg RUNLIST_TRIG    : u32 @ 0x002274;
+    reg MMU_INV_PDB_LO  : u32 @ 0x100CB8;
+    reg MMU_INV_CMD     : u32 @ 0x100CBC;
+    reg SKED_ERROR      : u32 @ 0x408030;
+    reg SKED_STATUS     : u32 @ 0x408038;
+    reg CHAN0_CTRL      : u32 @ 0x800004;
+    reg DOORBELL        : u32 @ 0x810090;
+
+    action flush_tlb_and_ring_doorbell(token: u32) {
+        MMU_INV_PDB_LO = 0x00000001;
+        MMU_INV_CMD = 0x80000002;
+        DOORBELL = token;
+    }
+
+    query is_ccache_valid() -> bool {
+        // Bit 31 of SKED_ERROR (0x408030) = CCACHE_VALID (0x80000000)
+        return (SKED_ERROR & 0x80000000) != 0;
+    }
+}
+
+// --- gop_blitter.kz ---
+// KaOS-Z Hardware Driver #6 (Display Tier): UEFI GOP 4K Linear Framebuffer & Scanout Engine
+// Converted from kaos-os/src/kernel/framebuffer.zig
+// Direct Write-Combining Scanout Aperture +Carmine Squircle Boot Indicator
+
+buffer LfbAperture GopLinearFramebuffer @ 0xE0000000 {
+    align: 4096;
+    size: 8294400; // 1920 * 1080 * 4 bytes (BGRA32)
+    wal_replicate: false;
+}
+
+buffer ShadowRam GopShadowBackbuffer @ 0x00800000 {
+    align: 4096;
+    size: 8294400;
+    wal_replicate: false;
+}
+
+hardware device GopScanout @ 0xE0000000 {
+    reg PIXEL_TOP_LEFT  : u32 @ 0x000000;
+    reg PIXEL_CENTER    : u32 @ 0x3F4800; // Center pixel of 1080p scanline (540 * 1920 * 4)
+    reg PIXEL_STATUS    : u32 @ 0x7E8FFC; // Bottom-right status indicator pixel
+
+    action paint_carmine_indicator() {
+        // KaOS Deep Blood Red Squircle Core (#DC143C = 0x00DC143C in BGRA32)
+        PIXEL_TOP_LEFT = 0x00DC143C;
+        PIXEL_CENTER = 0x00DC143C;
+        PIXEL_STATUS = 0x0000FF00;
+    }
+
+    query is_scanout_active() -> bool {
+        return PIXEL_STATUS == 0x0000FF00;
+    }
+}
+
+// --- reson_engine.kz ---
+// KaOS-Z Hardware Driver #7 (Neural Math Tier): AMD Zen 4 Dual-Rail Ternary ResonMath Engine
+// Zero-float hardware-native synaptic accumulation & Clifford Phase Rotors
+// Target: AMD Ryzen 9 7945HX (AVX-512, VPOPCNTDQ, dual-rail ternary bitplanes)
+
+hardware msr AmdZen4ResonPmu @ msr {
+    reg PERF_CTL0 : u64 @ 0xC0010200;
+    reg PERF_CTR0 : u64 @ 0xC0010201;
+    reg L3_MASK   : u64 @ 0xC0000188;
+
+    action enable_cycle_counter() {
+        PERF_CTL0 = 0x00430076;
+        PERF_CTR0 = 0;
+    }
+
+    action reset_counter() {
+        PERF_CTR0 = 0;
+    }
+
+    action pin_l3_slice(mask: u64) {
+        L3_MASK = mask;
+    }
+
+    query read_cycles() -> u64 {
+        return PERF_CTR0;
+    }
+}
+
+buffer DualRailBitplane ResonWeightSlab @ 0x03000000 {
+    align: 64;
+    size: 524288;
+    wal_replicate: false;
+}
+
+// --- edge_pipe.kz ---
+// In-kernel streaming buffers for Edge Pipe Web Harvester
+buffer Buffer64K EdgePipeRxBuffer @ 0x02800000 {
+    align: 4096;
+    size: 65536;
+    wal_replicate: false;
+}
+
+buffer Buffer16K EdgePipeDigestBuffer @ 0x02810000 {
+    align: 4096;
+    size: 16384;
+    wal_replicate: false;
+}
+
+// --- Master KaOS-Z (.kz) Unified Test Kernel Entry ---
+entry kernel_main() -> u32 {
+    // 1. Display Scanout Indicator
+    GopScanout.paint_carmine_indicator();
+
+    // 2. Arm AMD FCH Chipset Watchdog (30s)
+    AmdFchPm.enable_wdt_decode();
+    AmdFchWdt.arm(30);
+    AmdFchWdt.kick();
+
+    // 3. Initialize NVMe BAR0 Admin Queues & WAL
+    NvmeController.disable_controller();
+    NvmeController.init_admin_queues(NvmeAdminSq.PHYS_ADDR, NvmeAdminCq.PHYS_ADDR);
+    NvmeController.ring_admin_sq_doorbell(1);
+    WalEngine.submit_entry(1);
+
+    // 4. Initialize Dual Bare-Metal NICs (Realtek 2.5GbE + Intel e1000)
+    Rtl8125Nic.soft_reset();
+    Rtl8125Nic.init_rings(Rtl8125RxRing.PHYS_ADDR, 0, Rtl8125TxRing.PHYS_ADDR);
+    Rtl8125Nic.kick_tx_doorbell();
+
+    IntelE1000.claim_from_intel_me();
+    IntelE1000.init_dma_rings(E1000RxRing.PHYS_ADDR, E1000TxRing.PHYS_ADDR);
+    IntelE1000.ring_tx_doorbell(1);
+
+    // 5. Initialize NVIDIA Volta GV100 GPFIFO, Subcontext PDB & Doorbell
+    GpuEngine.reset();
+    VoltaInstBlock.bind_subcontext_and_grctx(0x0009000C, 0x01180000);
+    VoltaBar0.flush_tlb_and_ring_doorbell(0x00000001);
+
+    // 6. Initialize AMD Zen 4 ResonMath PMU & L3 Synaptic Weight Slab
+    AmdZen4ResonPmu.enable_cycle_counter();
+    AmdZen4ResonPmu.pin_l3_slice(0x0000FFFF);
+
+    return 0x4B414F53; // "KAOS"
+}

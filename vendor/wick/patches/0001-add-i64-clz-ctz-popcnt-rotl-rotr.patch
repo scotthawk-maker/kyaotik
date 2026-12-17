@@ -1,0 +1,76 @@
+diff --git a/vendor/wick/src/interpreter.zig b/vendor/wick/src/interpreter.zig
+index 4a8be0e..c914d08 100644
+--- a/vendor/wick/src/interpreter.zig
++++ b/vendor/wick/src/interpreter.zig
+@@ -1794,6 +1794,21 @@ fn exec(comptime metered: bool, inst: *Instance, m: *Exec) Error!void {
+             pc += 1;
+             continue :dispatch try nextOp(metered, code, pc, &fuel, &in);
+         },
++        0x79 => {
++            try i64Clz(m);
++            pc += 1;
++            continue :dispatch try nextOp(metered, code, pc, &fuel, &in);
++        },
++        0x7A => {
++            try i64Ctz(m);
++            pc += 1;
++            continue :dispatch try nextOp(metered, code, pc, &fuel, &in);
++        },
++        0x7B => {
++            try i64Popcnt(m);
++            pc += 1;
++            continue :dispatch try nextOp(metered, code, pc, &fuel, &in);
++        },
+         0x7C => {
+ 
+             // f32 unary
+@@ -1861,6 +1876,16 @@ fn exec(comptime metered: bool, inst: *Instance, m: *Exec) Error!void {
+             pc += 1;
+             continue :dispatch try nextOp(metered, code, pc, &fuel, &in);
+         },
++        0x89 => {
++            try i64Binop(m, .rotl);
++            pc += 1;
++            continue :dispatch try nextOp(metered, code, pc, &fuel, &in);
++        },
++        0x8A => {
++            try i64Binop(m, .rotr);
++            pc += 1;
++            continue :dispatch try nextOp(metered, code, pc, &fuel, &in);
++        },
+         0x8B => {
+             // f32 binary
+             try fUnop(f32, m, .abs);
+@@ -2499,6 +2524,18 @@ fn i32Popcnt(m: *Exec) !void {
+     const v: u32 = @truncate(try m.pop());
+     try m.push(@as(u64, @popCount(v)));
+ }
++fn i64Clz(m: *Exec) !void {
++    const v: u64 = try m.pop();
++    try m.push(@as(u64, @clz(v)));
++}
++fn i64Ctz(m: *Exec) !void {
++    const v: u64 = try m.pop();
++    try m.push(@as(u64, @ctz(v)));
++}
++fn i64Popcnt(m: *Exec) !void {
++    const v: u64 = try m.pop();
++    try m.push(@as(u64, @popCount(v)));
++}
+ 
+ // ---------------------------------------------------------------------------
+ // f32 / f64 helpers
+diff --git a/vendor/wick/src/translate.zig b/vendor/wick/src/translate.zig
+index 620cbac..243b21f 100644
+--- a/vendor/wick/src/translate.zig
++++ b/vendor/wick/src/translate.zig
+@@ -206,7 +206,8 @@ fn simpleEffect(op: u8) ?[2]u8 {
+         0x51...0x66 => .{ 2, 1 }, // i64/f32/f64 cmps
+         0x67...0x69 => .{ 1, 1 }, // i32 clz/ctz/popcnt
+         0x6A...0x78 => .{ 2, 1 }, // i32 binops
+-        0x7C...0x88 => .{ 2, 1 }, // i64 binops
++        0x79...0x7B => .{ 1, 1 }, // i64 clz/ctz/popcnt
++        0x7C...0x8A => .{ 2, 1 }, // i64 binops (incl. rotl/rotr)
+         0x8B...0x91 => .{ 1, 1 }, // f32 unops
+         0x92...0x98 => .{ 2, 1 }, // f32 binops
+         0x99...0x9F => .{ 1, 1 }, // f64 unops

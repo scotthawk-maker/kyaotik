@@ -1,0 +1,14 @@
+Kyaotik
+Copyright 2026 The Kyaotik contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes third-party software:
+- vendor/wick: MIT License, Copyright (c) 2026 Ola Yeku (see vendor/wick/LICENSE)
+- src/wasm/astrac.wasm: the Astra compiler (https://github.com/AsterrZep/Astra), compiled to WebAssembly
+  with a Kyaotik-added Wasm backend. MIT License, Copyright (c) 2025 Astra Contributors
+  (see src/wasm/LICENCE.astra)
+- src/firmware/gv100, src/firmware/tu102: NVIDIA GPU firmware, redistributed unmodified from
+  linux-firmware (nvidia/gv100, nvidia/tu102) under the NVIDIA "License For Customer Use of NVIDIA
+  Software", section 2.1.2 Open Source Exception (see src/firmware/LICENCE.nvidia). The build embeds
+  these files byte-identical in BOOTX64.EFI. They are not covered by the Apache License.

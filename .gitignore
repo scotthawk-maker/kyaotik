@@ -1,0 +1,63 @@
+.zig-cache/
+zig-out/
+*.pdb
+*.exe
+*.o
+*.bin
+!src/firmware/**/*.bin
+*.efi
+.mcp.json
+.mcp.json.bak
+kaos_complete_source.txt
+bundle.ps1
+iso/boot/*.elf
+*.iso
+apps/webui/node_modules/
+apps/webui/.svelte-kit/
+apps/webui/build/
+
+# Private Agent Memory & Homelab Secrets (Never commit to public git)
+.kos/
+KOS.md
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Local scratch and temporary assets
+*.elf
+*.png
+scratch/
+.scratch/
+backups/
+prompts/
+.kos.example/
+py_byte_qr.txt
+py_qr.txt
+sars_cov_2.fasta
+
+*.kext
+
+# Large Model Weights (Binary Blobs)
+*.gguf
+*.ksf
+!src/fixtures/*.ksf
+!src/fixtures/tiny-timesfm25.gguf
+
+# Temporary Agent Message Buffers
+*_msg.txt
+
+# Foreign subprojects (decoupled from KaOS core)
+tools/stars-str/
+tools/laya/
+tools/melody/
+
+# Secrets & local deployment files (Never commit or push)
+**/*.env
+**/celestial_key.zig
+**/SHA256SUMS
+**/*.service
+**/*.ipxe
+
+.claude/
+.zigcache/
