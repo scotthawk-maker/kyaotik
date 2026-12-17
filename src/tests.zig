@@ -4299,6 +4299,7 @@ test "llm: hp_version 0 LFM3 KSF keeps the 256 window, period 4, and 10000 SWA r
 }
 
 test "embed: Qwen3 last-token pooling known answer matches llama.cpp b12001" {
+    if (comptime !@import("build_options").has_tiny_qwen3_emb_gguf) return error.SkipZigTest; // fixtures/tiny-qwen3-emb.gguf is not in the repo
     const embed = kaos.kernel.embed;
     // tools/make_tiny_qwen3_emb_gguf.py: qwen3, d_model=64, 2 heads, 1 KV head,
     // head_dim=24 from attention.key_length (the D/H default would be 32), 2 layers,
@@ -4352,6 +4353,7 @@ test "embed: Qwen3 last-token pooling known answer matches llama.cpp b12001" {
 }
 
 test "embed: Qwen3 wide attn_q (n_head*head_dim > d_model) matches llama.cpp b12001" {
+    if (comptime !@import("build_options").has_tiny_qwen3_emb_wide_gguf) return error.SkipZigTest; // fixtures/tiny-qwen3-emb-wide.gguf is not in the repo
     const embed = kaos.kernel.embed;
     // tools/make_tiny_qwen3_emb_wide_gguf.py: qwen3, d_model=64, 4 heads, 2 KV heads,
     // head_dim=32 from attention.key_length, so the Q projection and the attention
@@ -4490,6 +4492,7 @@ fn serialPoolRun(_: ?*anyopaque, job: *kaos.kernel.llm.MatvecJob) void {
 }
 
 test "llm: GGUF forward() gives each layer its own KV slot (matches forwardBatch)" {
+    if (comptime !@import("build_options").has_tiny_llada_gguf) return error.SkipZigTest; // fixtures/tiny-llada.gguf is not in the repo
     const llm = kaos.kernel.llm;
     const blob align(64) = @embedFile("fixtures/tiny-llada.gguf").*;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -4508,6 +4511,7 @@ test "llm: GGUF forward() gives each layer its own KV slot (matches forwardBatch
 }
 
 test "llm: LLaDA forwardSeqBidir pool attention matches the 1-core loop" {
+    if (comptime !@import("build_options").has_tiny_llada_gguf) return error.SkipZigTest; // fixtures/tiny-llada.gguf is not in the repo
     const llm = kaos.kernel.llm;
     const blob align(64) = @embedFile("fixtures/tiny-llada.gguf").*;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -4527,6 +4531,7 @@ test "llm: LLaDA forwardSeqBidir pool attention matches the 1-core loop" {
 }
 
 test "llm: LLaDA forwardSeqBidir matches forward at S=1 and attends to later tokens" {
+    if (comptime !@import("build_options").has_tiny_llada_gguf) return error.SkipZigTest; // fixtures/tiny-llada.gguf is not in the repo
     const llm = kaos.kernel.llm;
     // Fixture: tools/make_tiny_llada_gguf.py (f32 llada, d_model=32, 4 heads, 2 layers, vocab=16).
     const blob align(64) = @embedFile("fixtures/tiny-llada.gguf").*;
@@ -15360,6 +15365,7 @@ test "Module 22: AVX2 SIMD ArgMax across 151,936 logits matches scalar argmax" {
 }
 
 test "Module 22: Qwen2 BPE vocabulary extraction from GGUF and token decoding" {
+    if (comptime !@import("build_options").has_tiny_qwen2_gguf) return error.SkipZigTest; // tiny-qwen2.gguf is not in the repo
     const vram_mod = kaos.kernel.vram;
     const tr = kaos.kernel.transformer;
 
@@ -15463,6 +15469,7 @@ test "Module 24: In-Kernel HTTP kaos_auth_revoke MCP tool revokes token, zeroes 
 }
 
 test "Module 25: GOP Immediate Scanout, KaOS-Z ReBAR Aperture & Qwen2 ArgMax Projection" {
+    if (comptime !@import("build_options").has_tiny_qwen2_gguf) return error.SkipZigTest; // tiny-qwen2.gguf is not in the repo
     // 1. Unconditional KaOS-Z and CMP 100-210 ReBAR Aperture
     const kz = kaos.kaos_z;
     const vram = kaos.kernel.vram;

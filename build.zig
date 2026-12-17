@@ -24,6 +24,20 @@ fn featureOptions(b: *std.Build, genomics: bool, wasm: bool, upstream: bool, gfx
     opts.addOption(bool, "embed", embed);
     opts.addOption(bool, "timesfm", timesfm);
     opts.addOption(bool, "asr", asr);
+    // Test fixtures that .gitignore keeps out of the repo. Tests that @embedFile one of them
+    // skip themselves when it is missing (e.g. in CI); has_sars_cov_2_fasta also gates the
+    // genomics engine's embedded reference genome.
+    const fixtures = [_]struct { name: []const u8, path: []const u8 }{
+        .{ .name = "has_tiny_qwen2_gguf", .path = "src/tiny-qwen2.gguf" },
+        .{ .name = "has_tiny_qwen3_emb_gguf", .path = "src/fixtures/tiny-qwen3-emb.gguf" },
+        .{ .name = "has_tiny_qwen3_emb_wide_gguf", .path = "src/fixtures/tiny-qwen3-emb-wide.gguf" },
+        .{ .name = "has_tiny_llada_gguf", .path = "src/fixtures/tiny-llada.gguf" },
+        .{ .name = "has_sars_cov_2_fasta", .path = "src/genomics/sars_cov_2.fasta" },
+    };
+    for (fixtures) |f| {
+        const present = if (b.build_root.handle.access(b.graph.io, f.path, .{})) |_| true else |_| false;
+        opts.addOption(bool, f.name, present);
+    }
     return opts.createModule();
 }
 
