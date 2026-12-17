@@ -2200,15 +2200,21 @@ test "Two-Daemon Integration: Wire-Level Policy Gossip & Zero-In-Process Sync" {
         defer daemonL2.deinit();
         try daemonL2.bind();
 
-        // Node L1 sends policy packet over physical loopback UDP socket
-        try daemonL1.sendPolicyTo([_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }, 19482, &policy_pkt, 3000);
+        // Node L1 sends a Ghost-encrypted ping over the physical loopback UDP socket. (Not the
+        // policy packet: engineB already holds that policy from step 6, so it would be dropped as
+        // PolicyAlreadyActive and pollIncoming would return null.)
+        const ping = engineA.peer_table.buildPing(engineA.current_height, engineA.attractor.step_count, 3000);
+        try daemonL1.sendPacketTo([_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }, 19482, &ping, 3000);
 
+        // Node L2 polls off physical loopback UDP socket (up to ~1 s for the datagram to land)
         const nap: std.posix.timespec = .{ .sec = 0, .nsec = 10 * std.time.ns_per_ms };
-        _ = std.posix.system.nanosleep(&nap, null);
-
-        // Node L2 polls off physical loopback UDP socket
-        const udp_ingress = try daemonL2.pollIncoming(3010);
-        try std.testing.expect(udp_ingress != null);
+        var udp_ingress: ?gossip_mod.IngressResult = null;
+        for (0..100) |_| {
+            udp_ingress = try daemonL2.pollIncoming(3010);
+            if (udp_ingress != null) break;
+            _ = std.posix.system.nanosleep(&nap, null);
+        }
+        try std.testing.expectEqual(@as(?gossip_mod.IngressResult, .AcceptedPing), udp_ingress);
     }
 }
 
