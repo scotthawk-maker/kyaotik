@@ -2595,6 +2595,11 @@ pub const Session = struct {
     logits: []f32,
     key_cache: []f32,
     val_cache: []f32,
+    /// Per attention layer (`attn_idx`): first KV slot and slot count. LFM3 sliding-window
+    /// layers keep a ring of `sliding_window + SEQ_CHUNK` slots (a prefill chunk writes all
+    /// its K/V before it attends); every other layer keeps the full `ctx`.
+    kv_base: []usize = &.{},
+    kv_cap: []usize = &.{},
 
     // Qwen 3.5 / 3.8 SSM & Hybrid buffers
     ssm_states: []f32 = &.{},
@@ -2699,6 +2704,18 @@ pub const Session = struct {
             if (head_norm_buf.len == 0) head_norm_buf = try alloc.alloc(f32, c.head_dim);
         }
 
+        const kv_cap = try alloc.alloc(usize, n_kv_layers);
+        const kv_base = try alloc.alloc(usize, n_kv_layers);
+        @memset(kv_cap, c.ctx);
+        if (c.is_lfm) for (m.layers) |l| {
+            if (l.is_swa and l.attn_idx < n_kv_layers) kv_cap[l.attn_idx] = @min(c.ctx, c.sliding_window + SEQ_CHUNK);
+        };
+        var kv_slots: usize = 0;
+        for (kv_cap, kv_base) |cap, *base| {
+            base.* = kv_slots;
+            kv_slots += cap;
+        }
+
         const bw: usize = if (c.causal) 4 else SEQ_CHUNK; // forwardSeqBidir chunk width
         var s: Session = .{
             .m = m,
@@ -2712,8 +2729,10 @@ pub const Session = struct {
             .hb2 = try alloc.alloc(f32, c.d_ff),
             .att = try alloc.alloc(f32, c.n_head * c.ctx),
             .logits = try alloc.alloc(f32, c.vocab),
-            .key_cache = try alloc.alloc(f32, n_kv_layers * c.ctx * c.kvDim()),
-            .val_cache = try alloc.alloc(f32, n_kv_layers * c.ctx * c.kvDim()),
+            .key_cache = try alloc.alloc(f32, kv_slots * c.kvDim()),
+            .val_cache = try alloc.alloc(f32, kv_slots * c.kvDim()),
+            .kv_base = kv_base,
+            .kv_cap = kv_cap,
             .ssm_states = ssm_states,
             .conv_states = conv_states,
             .qkv_mixed = qkv_mixed,
@@ -2794,7 +2813,6 @@ pub const Session = struct {
     /// Captures the active prefix KV-cache, convolution and SSM state into a snapshot.
     /// Fails if pos exceeds snap.max_pos: a truncated KV copy would not match the recurrent state.
     pub fn snapshot(self: *const Session, snap: *SessionSnapshot) error{SnapshotTooSmall}!void {
-        const c = self.m.cfg;
         if (self.pos > snap.max_pos) return error.SnapshotTooSmall;
         const copy_pos = self.pos;
         snap.pos = copy_pos;
@@ -2811,9 +2829,9 @@ pub const Session = struct {
 
         const kv_dim = snap.kv_dim;
         for (0..snap.n_kv_layers) |i| {
-            const src_off = i * c.ctx * kv_dim;
+            const src_off = self.kv_base[i] * kv_dim;
             const dst_off = i * snap.max_pos * kv_dim;
-            const n_elements = copy_pos * kv_dim;
+            const n_elements = @min(copy_pos, self.kv_cap[i]) * kv_dim;
             if (n_elements > 0) {
                 @memcpy(snap.key_cache[dst_off .. dst_off + n_elements], self.key_cache[src_off .. src_off + n_elements]);
                 @memcpy(snap.val_cache[dst_off .. dst_off + n_elements], self.val_cache[src_off .. src_off + n_elements]);
@@ -2826,7 +2844,6 @@ pub const Session = struct {
 
     /// Restores session state from a snapshot without clearing or recalculating prefix tokens.
     pub fn restore(self: *Session, snap: *const SessionSnapshot) void {
-        const c = self.m.cfg;
         self.pos = snap.pos;
         self.phase = .idle;
         self.layer_idx = 0;
@@ -2844,9 +2861,9 @@ pub const Session = struct {
 
         const kv_dim = snap.kv_dim;
         for (0..snap.n_kv_layers) |i| {
-            const dst_off = i * c.ctx * kv_dim;
+            const dst_off = self.kv_base[i] * kv_dim;
             const src_off = i * snap.max_pos * kv_dim;
-            const n_elements = snap.pos * kv_dim;
+            const n_elements = @min(snap.pos, self.kv_cap[i]) * kv_dim;
             if (n_elements > 0) {
                 @memcpy(self.key_cache[dst_off .. dst_off + n_elements], snap.key_cache[src_off .. src_off + n_elements]);
                 @memcpy(self.val_cache[dst_off .. dst_off + n_elements], snap.val_cache[src_off .. src_off + n_elements]);
@@ -2855,6 +2872,11 @@ pub const Session = struct {
         if (snap.logits.len > 0 and self.logits.len >= snap.logits.len) {
             @memcpy(self.logits[0..snap.logits.len], snap.logits);
         }
+    }
+
+    /// Element offset of position `p` in attention layer `ai`'s K/V region (ring for LFM3 SWA layers).
+    inline fn kvOff(self: *const Session, ai: usize, p: usize) usize {
+        return (self.kv_base[ai] + p % self.kv_cap[ai]) * self.m.cfg.kvDim();
     }
 
     /// Starts a forward pass for `token` at the current position.
@@ -3384,7 +3406,6 @@ pub const Session = struct {
         matvecSeq(self.pf_q[0 .. S * dm], l.wq, self.pf_xb[0 .. S * dm], S);
         matvecSeq(self.pf_k[0 .. S * kv_dim], l.wk, self.pf_xb[0 .. S * dm], S);
         matvecSeq(self.pf_v[0 .. S * kv_dim], l.wv, self.pf_xb[0 .. S * dm], S);
-        const layer_off = l.attn_idx * c.ctx * kv_dim;
         for (0..S) |t| {
             const q = self.pf_q[t * dm ..][0..dm];
             const k = self.pf_k[t * kv_dim ..][0..kv_dim];
@@ -3406,11 +3427,11 @@ pub const Session = struct {
             const rope_freq = if (l.is_swa) c.rope_base_swa else c.rope_base;
             ropePairs(q, c.n_head, hd, l.rope_pairs, self.pos + t, rope_freq, c.rope_neox);
             ropePairs(k, c.n_kv_head, hd, l.rope_pairs, self.pos + t, rope_freq, c.rope_neox);
-            @memcpy(self.key_cache[layer_off + (self.pos + t) * kv_dim ..][0..kv_dim], k);
-            @memcpy(self.val_cache[layer_off + (self.pos + t) * kv_dim ..][0..kv_dim], v);
+            @memcpy(self.key_cache[self.kvOff(l.attn_idx, self.pos + t)..][0..kv_dim], k);
+            @memcpy(self.val_cache[self.kvOff(l.attn_idx, self.pos + t)..][0..kv_dim], v);
         }
         // One pool task per head (each owns att[h * ctx ..]); same arithmetic as the serial loop.
-        var at = PfAttnCtx{ .s = self, .S = S, .layer_off = layer_off, .li = li };
+        var at = PfAttnCtx{ .s = self, .S = S, .li = li };
         if (pool) |p| {
             var pt = PTokenCtx{ .ctx = @ptrCast(&at), .work = &pfAttnHead, .n = c.n_head };
             var job = MatvecJob{ .out = &[_]f32{}, .w = .{ .typ = .f32, .ne0 = 0, .ne1 = 0, .data = &[_]u8{} }, .x = &[_]f32{}, .ptoken = &pt };
@@ -3441,7 +3462,7 @@ pub const Session = struct {
         self.attn_cycles +%= cpuid.CpuFeatures.rdtsc() -% t_attn0;
     }
 
-    const PfAttnCtx = struct { s: *Session, S: usize, layer_off: usize, li: usize };
+    const PfAttnCtx = struct { s: *Session, S: usize, li: usize };
 
     /// Causal GQA attention of head `h` for every token of the prefill chunk.
     fn pfAttnHead(ctx: ?*anyopaque, h: usize) void {
@@ -3450,7 +3471,6 @@ pub const Session = struct {
         const c = self.m.cfg;
         const l = self.m.layers[a.li];
         const dm = c.d_model;
-        const kv_dim = c.kvDim();
         const hd = c.head_dim;
         const kvh = h / (c.n_head / c.n_kv_head);
         const scale = 1.0 / @sqrt(@as(f32, @floatFromInt(hd)));
@@ -3460,12 +3480,12 @@ pub const Session = struct {
             const active_len = p + 1 - start_t;
             const qh = self.pf_q[t * dm + h * hd ..][0..hd];
             const att = self.att[h * c.ctx ..][0..active_len];
-            for (start_t..p + 1, 0..) |j, idx| att[idx] = dot(qh, self.key_cache[a.layer_off + j * kv_dim + kvh * hd ..][0..hd]) * scale;
+            for (start_t..p + 1, 0..) |j, idx| att[idx] = dot(qh, self.key_cache[self.kvOff(l.attn_idx, j) + kvh * hd ..][0..hd]) * scale;
             softmax(att);
             const out = self.pf_o[t * dm + h * hd ..][0..hd];
             @memset(out, 0);
             for (start_t..p + 1, 0..) |j, idx| {
-                const vt = self.val_cache[a.layer_off + j * kv_dim + kvh * hd ..][0..hd];
+                const vt = self.val_cache[self.kvOff(l.attn_idx, j) + kvh * hd ..][0..hd];
                 for (out, vt) |*o, vv| o.* += att[idx] * vv;
             }
         }
@@ -3690,9 +3710,8 @@ pub const Session = struct {
         ropePairs(self.q, c.n_head, hd, l.rope_pairs, self.pos, rope_freq, c.rope_neox);
         ropePairs(self.k, c.n_kv_head, hd, l.rope_pairs, self.pos, rope_freq, c.rope_neox);
 
-        const layer_off = l.attn_idx * c.ctx * kv_dim;
-        @memcpy(self.key_cache[layer_off + self.pos * kv_dim ..][0..kv_dim], self.k);
-        @memcpy(self.val_cache[layer_off + self.pos * kv_dim ..][0..kv_dim], self.v);
+        @memcpy(self.key_cache[self.kvOff(l.attn_idx, self.pos)..][0..kv_dim], self.k);
+        @memcpy(self.val_cache[self.kvOff(l.attn_idx, self.pos)..][0..kv_dim], self.v);
 
         // Grouped-query attention
         const group = c.n_head / c.n_kv_head;
@@ -3704,14 +3723,14 @@ pub const Session = struct {
             const kvh = h / group;
             const att = self.att[h * c.ctx ..][0..active_len];
             for (start_t..self.pos + 1, 0..) |t, idx| {
-                const kt = self.key_cache[layer_off + t * kv_dim + kvh * hd ..][0..hd];
+                const kt = self.key_cache[self.kvOff(l.attn_idx, t) + kvh * hd ..][0..hd];
                 att[idx] = dot(qh, kt) * scale;
             }
             softmax(att);
             const out = self.xb2[h * hd ..][0..hd];
             @memset(out, 0);
             for (start_t..self.pos + 1, 0..) |t, idx| {
-                const vt = self.val_cache[layer_off + t * kv_dim + kvh * hd ..][0..hd];
+                const vt = self.val_cache[self.kvOff(l.attn_idx, t) + kvh * hd ..][0..hd];
                 const a = att[idx];
                 for (out, vt) |*o, vv| o.* += a * vv;
             }
@@ -4348,7 +4367,7 @@ pub fn rope(v: []f32, n_heads: usize, hd: usize, pos: usize, base: f32, neox: bo
 
 /// Rotates the first `pairs` rotary pairs of every head. A `pairs` value of 0 rotates
 /// every pair of the head dim. The frequency progression always follows the full head
-/// dim, so a partial rotation keeps the low frequency pairs and leaves the rest still.
+/// dim, so a partial rotation rotates the high frequency pairs and leaves the rest still.
 pub fn ropePairs(v: []f32, n_heads: usize, hd: usize, pairs: usize, pos: usize, base: f32, neox: bool) void {
     const half = hd / 2;
     if (half == 0 or n_heads == 0) return;

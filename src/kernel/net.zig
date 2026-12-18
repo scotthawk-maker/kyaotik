@@ -1673,9 +1673,11 @@ pub const E1000Driver = struct {
             self.mac_addr[4] = @truncate(hw_high);
             self.mac_addr[5] = @truncate(hw_high >> 8);
         } else {
-            // Physical fallback: Default to HP Z420 verified factory MAC (DC:E5:5B:50:D3:30)
+            // Physical fallback: no factory MAC readable, so use a locally administered unicast MAC
+            // (02:xx:xx:xx:xx:xx) from the TSC. ponytail: new MAC each boot, persist it if DHCP churn matters.
             if (self.variant != .e1000_82540em) {
-                self.mac_addr = [_]u8{ 0xDC, 0xE5, 0x5B, 0x50, 0xD3, 0x30 };
+                const r = cpuid.CpuFeatures.rdtsc() *% 0x9E3779B97F4A7C15;
+                self.mac_addr = [_]u8{ 0x02, @truncate(r >> 24), @truncate(r >> 32), @truncate(r >> 40), @truncate(r >> 48), @truncate(r >> 56) };
             }
             const low_mac = @as(u32, self.mac_addr[0]) |
                 (@as(u32, self.mac_addr[1]) << 8) |

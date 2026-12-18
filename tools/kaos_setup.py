@@ -190,7 +190,7 @@ def gguf_arch(path):
 # Models we have run on Kyaotik. Pinned to a Hugging Face revision and checked by SHA-256 after download.
 # (label, repo, revision, file, bytes, sha256, license)
 RECOMMENDED = [
-    ("LFM2.5-8B-A1B Q4_K_M: main chat model, ~28 tok/s on a Ryzen 9 7945HX, 16 GB RAM or more",
+    ("LFM2.5-8B-A1B Q4_K_M: main chat model, ~29 tok/s on a Ryzen 9 7945HX, 16 GB RAM or more",
      "LiquidAI/LFM2.5-8B-A1B-GGUF", "49c14831707011e64d70b2ebd8462ba08d608434", "LFM2.5-8B-A1B-Q4_K_M.gguf",
      5155564768, "4923ec14f06b968b74d663e5949867d2d9c3bf13a20b8be1a9f9af39989b2bb0",
      "LFM Open License v1.0 (https://huggingface.co/LiquidAI/LFM2.5-8B-A1B-GGUF)"),

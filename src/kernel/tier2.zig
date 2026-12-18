@@ -954,6 +954,9 @@ pub fn generate(prompt: []const u8, max_new: usize, temperature: f32, seed: u64,
     defer forward_active -= 1;
     if (!ready) return error.NotLoaded;
     const t0 = @import("cpuid.zig").CpuFeatures.getMonotonicMs();
+    // Circadian work input (spec §4): chat, kaos_generate and agent paths all route through here.
+    const work_t0 = @import("cpuid.zig").CpuFeatures.rdtsc();
+    defer @import("circadian.zig").noteWorkCycles(@import("cpuid.zig").CpuFeatures.rdtsc() -% work_t0);
     const ids = &gen_ids;
     const n = encodeWithBos(prompt, ids);
     if (n == 0) return;

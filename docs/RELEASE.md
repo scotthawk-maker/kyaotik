@@ -63,8 +63,8 @@ The image needs an x86-64-v3 CPU (AVX2/FMA/BMI2). It is developed on AMD Zen 4; 
 ## Highlights
 
 - **Liquid AI's LFM models are the heart of the chat lane.** LFM2.5-8B-A1B, Liquid AI's 8B mixture-of-experts
-  model with ~1B active parameters, is the default chat model: ~28 tok/s on the CPU alone, steady through a
-  40-hour soak, and 45-54 tok/s on the experimental RTX 2060 path. Only ~1B of its 8B parameters run per
+  model with ~1B active parameters, is the default chat model: ~29 tok/s on the CPU alone, steady through the v0.1
+  soak (24 h candidate + 8 h final), and 45-54 tok/s on the experimental RTX 2060 path. Only ~1B of its 8B parameters run per
   token, and 18 of its 24 layers are short convolutions instead of attention (no growing KV cache), which is
   why an 8B model feels quick on a homelab box. LFM3-1.7B also runs in the chat
   lane (~38 tok/s on the CPU). License: Liquid AI's LFM Open License v1.0 (`lfm1.0`); read it before use.
@@ -81,7 +81,7 @@ What we have actually run on Kyaotik, as of 2026-12-03. Hardware: a Minisforum B
 
 | Model | Format | What we saw |
 |---|---|---|
-| **LFM2.5-8B-A1B** (`lfm2moe`: 24 layers, 32 experts, top-4) | Q4_K / Q6_K, staged to NVMe as KSF | The main chat model. CPU: ~28 tok/s, unchanged through a 40-hour soak (475/475 chats answered). Also run with a rank-16 LoRA adapter. |
+| **LFM2.5-8B-A1B** (`lfm2moe`: 24 layers, 32 experts, top-4) | Q4_K / Q6_K, staged to NVMe as KSF | The main chat model. CPU: ~29 tok/s, unchanged through the v0.1 soak (24 h candidate + 8 h final). Also run with a rank-16 LoRA adapter. |
 | LFM2.5-8B-A1B on the GPU (**experimental**) | same weights, uploaded to an NVIDIA RTX 2060 (TU106) | 53-54 tok/s base model, 45-46 tok/s with the LoRA adapter (vs 36-37 tok/s on the CPU with the same adapter); context up to 4096. Needs the NVIDIA GSP firmware served on your LAN; off by default. See [Experimental RTX 2060 path](#experimental-rtx-2060-path). |
 | **Laya ModernBERT** | Q8_0 | Small decision model behind the prompt-injection guard and other System-1 choices; ~50 ms per decision. |
 | **LLaDA-8B-Instruct** (diffusion LM) | Q8_0, Q4_K_M | Block-wise diffusion decoding; ~250 ms per denoising step (Q8_0). |
