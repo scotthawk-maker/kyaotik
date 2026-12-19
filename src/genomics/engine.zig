@@ -257,7 +257,9 @@ pub fn findBestHit32(query: u64, ref_windows: []const u64, max_mismatches: u32) 
     return null;
 }
 
-pub const embedded_sars_cov_2_fasta = @embedFile("sars_cov_2.fasta");
+/// False when src/genomics/sars_cov_2.fasta is absent (it is gitignored); the genome is then empty.
+pub const has_fasta = @import("build_options").has_sars_cov_2_fasta;
+pub const embedded_sars_cov_2_fasta: []const u8 = if (has_fasta) @embedFile("sars_cov_2.fasta") else "";
 
 /// Zero-allocation FASTQ / FASTA pack directly into provided slice
 pub fn packFastaInto(fasta_content: []const u8, out_buf: []u8) usize {
@@ -348,7 +350,8 @@ test "Genomics: Hardware branchless Hamming distance" {
 }
 
 test "Genomics: Ingest real SARS-CoV-2 FASTA" {
-    const fasta = @embedFile("sars_cov_2.fasta");
+    if (comptime !has_fasta) return error.SkipZigTest; // sars_cov_2.fasta is not in the repo
+    const fasta = embedded_sars_cov_2_fasta;
     const genome = try PackedGenome.initFromFasta(std.testing.allocator, fasta);
     defer genome.deinit(std.testing.allocator);
 
@@ -364,6 +367,7 @@ test "Genomics: Ingest real SARS-CoV-2 FASTA" {
 }
 
 test "Genomics: Zero-allocation slice packing and hit detection" {
+    if (comptime !has_fasta) return error.SkipZigTest; // sars_cov_2.fasta is not in the repo
     var packed_buf: [8000]u8 = undefined;
     const fasta = embedded_sars_cov_2_fasta;
     const total_bp = packFastaInto(fasta, &packed_buf);
