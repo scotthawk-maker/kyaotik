@@ -33,9 +33,9 @@ Follow this checklist to transition a development Kyaotik node into a hardened p
 |                       OPERATOR HARDENING LADDER                       |
 |                                                                       |
 |  [5] Physical Enclosure & UEFI Password Locks                         |
-|  [4] Ghost Vault + Hardware Fingerprint (mkaos_ghost_seal)           |
-|  [3] In-Kernel IP Access Control (kaos_firewall_configure)             |
-|  [2] Agent Token Enrollment (kaos_auth_enroll)                       |
+|  [4] Ghost Vault + Hardware Fingerprint (kyaotik_ghost_seal)           |
+|  [3] In-Kernel IP Access Control (kyaotik_firewall_configure)             |
+|  [2] Agent Token Enrollment (kyaotik_auth_enroll)                       |
 |  [1] Strict VLAN & Network Boundary Isolation (NEVER EXPOSE TO WAN)   |
 +-----------------------------------------------------------------------+
 ```
@@ -61,7 +61,7 @@ Follow this checklist to transition a development Kyaotik node into a hardened p
 
 The homelab release boots open on your LAN. To require a token:
 
-1. **Enroll a token:** call the MCP tool `kaos_auth_enroll`. The 128-bit token is shown **once**; store it
+1. **Enroll a token:** call the MCP tool `kyaotik_auth_enroll`. The 128-bit token is shown **once**; store it
    safely. The node keeps only its SHA-256 hash and compares presented tokens in constant time.
 2. **Use it:** send `Authorization: Bearer <token>` on every mutating request.
 3. **Verify:** `GET /status` reports `"security_posture": "locked_token_required"` (an open node reports
@@ -77,7 +77,7 @@ Kyaotik has two in-kernel filters (`src/kernel/http.zig`, `src/kernel/firewall.z
 
 1. **Ingress subnet filter (always on):** accepts loopback, the node's own subnet and RFC 1918 ranges
    (`shipping_lan`). IPv6 is not implemented: IPv6 frames are dropped.
-2. **`kaos_firewall_configure`** takes these arguments:
+2. **`kyaotik_firewall_configure`** takes these arguments:
    - `mode`: `normal` (default: allow, tarpit known exploit-probe paths), `stealth` (drop all callers
      without an active SPA knock), or `lockdown` (drop everything outside loopback and the node's own subnet).
    - `ban_ip` / `unban_ip`: an IPv4 address to ban or unban.
@@ -85,7 +85,7 @@ Kyaotik has two in-kernel filters (`src/kernel/http.zig`, `src/kernel/firewall.z
    - **Caveat:** `lockdown` and the always-trusted range use the node's own subnet (its IP and
      netmask, or /24 if the netmask is unknown). Hosts on that subnet bypass bans and `stealth`.
 3. **Audit Rules:**
-   - Run `kaos_firewall_status` to inspect dropped packet counters and active ingress rules.
+   - Run `kyaotik_firewall_status` to inspect dropped packet counters and active ingress rules.
 
 ---
 
@@ -94,7 +94,7 @@ Kyaotik has two in-kernel filters (`src/kernel/http.zig`, `src/kernel/firewall.z
 Kyaotik tags its Ghost Vault with a hardware fingerprint and keeps its file system in a crash-consistent journal.
 
 1. **Ghost Vault:**
-   - `mkaos_ghost_seal` keeps a checksummed record in firmware-reserved UEFI runtime memory that survives warm
+   - `kyaotik_ghost_seal` keeps a checksummed record in firmware-reserved UEFI runtime memory that survives warm
      reboots. It is tagged with the hardware fingerprint (a hash of public hardware identifiers), so restoring
      it on different hardware is detected. This is tamper evidence, not encryption: anyone who knows those
      identifiers can recompute the fingerprint, so do not rely on it to protect secrets from someone holding

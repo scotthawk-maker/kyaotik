@@ -17,6 +17,7 @@ const cpuid = @import("cpuid.zig");
 const builtin = @import("builtin");
 
 var g_started = false;
+var g_stop = std.atomic.Value(bool).init(false); // set before kexec: every AP loop returns
 var g_use_mwait = false;
 pub var g_n_workers: usize = 0; // enabled APs (excludes the BSP)
 var g_gen = std.atomic.Value(u64).init(0);
@@ -212,7 +213,7 @@ fn netCoreLoop() void {
     var cache_cursor: usize = 0;
     var idle_ticks: u32 = 0;
 
-    while (true) {
+    while (!g_stop.load(.monotonic)) {
         if (net_poll_rx_fn) |poll_fn| {
             if (poll_fn(&pkt_buf)) |rx_len| {
                 if (rx_len > 0) {
@@ -291,6 +292,7 @@ fn apLoop(_: ?*anyopaque) callconv(.c) void {
                 cpuPause();
             }
         }
+        if (g_stop.load(.acquire)) return;
         last = g_gen.load(.acquire);
         if (g_job) |job| if (workerEnabled(my_ap_id)) llm.matvecWorker(job);
         stepKernelCacheWarm(&cache_cursor);
@@ -326,6 +328,24 @@ pub fn start(mp: *const mp_mod.MpServices) void {
     g_started = true;
 }
 
+/// Before kexec: make every AP return so firmware MP services mark them idle and the next
+/// kernel can start its own pool. Waits up to `timeout_ms`; true when all APs returned.
+pub fn stop(timeout_ms: u32) bool {
+    if (!g_started) return true;
+    g_stop.store(true, .release);
+    _ = g_gen.fetchAdd(1, .release); // wake APs parked in mwait
+    const bs = std.os.uefi.system_table.boot_services orelse return false;
+    var waited: u32 = 0;
+    while (!mp_mod.apsDone()) : (waited += 1) {
+        if (waited >= timeout_ms) return false;
+        bs.stall(1000) catch {};
+    }
+    g_started = false;
+    g_n_workers = 0;
+    g_net_worker_active.store(false, .release);
+    return true;
+}
+
 pub fn started() bool {
     return g_started;
 }
@@ -342,7 +362,7 @@ var g_bg_ready = std.atomic.Value(bool).init(false);
 
 fn bgCoreLoop() void {
     g_bg_ready.store(true, .release);
-    while (true) {
+    while (!g_stop.load(.monotonic)) {
         const p = g_bg_job.load(.acquire);
         if (p == 0) {
             cpuPause();

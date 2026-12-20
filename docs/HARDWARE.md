@@ -35,7 +35,7 @@ CMP 100-210 (Volta) has bring-up code only, no decode.
 ## Disks
 
 Kyaotik never writes to a disk that has a partition table or that it hasn't formatted
-itself; see [ARCHITECTURE.md §5](ARCHITECTURE.md#5-storage-kaos-bfs-and-the-disk-consent-gate).
+itself; see [ARCHITECTURE.md §5](ARCHITECTURE.md#5-storage-kyaotik-bfs-and-the-disk-consent-gate).
 If you want persistence, give it a dedicated disk and format it for Kyaotik (Getting Started step 4b).
 
 ## Firmware notes
@@ -43,4 +43,4 @@ If you want persistence, give it a dedicated disk and format it for Kyaotik (Get
 - Kyaotik keeps UEFI boot services running and uses its own 2 MiB stack, so firmware with a
   stack guard page (OVMF, AMI Aptio V) boots fine.
 - Chassis-touch pairing is not available on AMD boards. Use the boot-console PIN or the cable
-  pulse (`kaos_auth_pair` `initiate`, then unplug Ethernet for 3 s).
+  pulse (`kyaotik_auth_pair` `initiate`, then unplug Ethernet for 3 s).

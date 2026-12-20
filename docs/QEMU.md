@@ -28,7 +28,7 @@ curl http://127.0.0.1:18080/v1/models
 The serial console log is in `qemu-kyaotik/serial.log`. Stop the VM with Ctrl-C.
 
 A default image boots **open**: every route answers without a token until you enroll one with
-`kaos_auth_enroll` (see [AUTH_AGENT_TOKEN.md](AUTH_AGENT_TOKEN.md)). Enrollment needs a KaOS-owned disk.
+`kyaotik_auth_enroll` (see [AUTH_AGENT_TOKEN.md](AUTH_AGENT_TOKEN.md)). Enrollment needs a Kyaotik-owned disk.
 The QEMU port forward listens on all host interfaces, so other machines on your LAN can reach port 18080.
 
 ## Add a chat model

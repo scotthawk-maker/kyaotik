@@ -1418,7 +1418,7 @@ pub const Framebuffer = struct {
         var url_buf: [64]u8 = undefined;
         const url_str = std.fmt.bufPrint(&url_buf, "HTTP COCKPIT: http://{d}.{d}.{d}.{d}:{d}/", .{
             ip[0], ip[1], ip[2], ip[3], port,
-        }) catch "http://kaos-node:8080/";
+        }) catch "http://kyaotik-node:8080/";
         self.drawStringScaled(url_str, card_x + 24, card_y + 58, 2, Color.MatrixCyan, null);
 
         // One-time Agent Pairing Key Label

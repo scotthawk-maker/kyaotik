@@ -96,7 +96,7 @@ Notation: *live* = `in_use` (75a) / `energy > 0` (75b). All checks iterate slots
 - `checkBfsParity` at the end of every `syncLoomToBfs`.
 - **Debug and test builds:** `std.debug.panic("loom invariant {s} slot {d}", ...)`. Tests fail loudly.
 - **Release (on silicon):** never panic Ring 0 over a bookkeeping invariant. Increment `global_dream.invariant_violations: u32`, latch `last_violation: Violation` and `last_violation_slot`, and continue.
-- Expose `invariant_violations`, `last_violation`, `last_violation_slot` in **`mkaos_synaptic_status`** and in the **`mkaos_dream_cycle`** response. The next live soak asserts `invariant_violations == 0`.
+- Expose `invariant_violations`, `last_violation`, `last_violation_slot` in **`kyaotik_synaptic_status`** and in the **`kyaotik_dream_cycle`** response. The next live soak asserts `invariant_violations == 0`.
 - Cost budget: `checkLoom` < 2 µs at 64 slots. Assert it in a test as min-of-8 `rdtsc` delta < 5000 cycles, Release mode only. *(Amended in 75c: the original 1 µs / 2500-cycle figure was never exercised; the O(E²)/O(n²) 75b checker measured ~27.8k cycles. With bitset I6 + hash-prefiltered I11 it measures ~3.8k.)*
 
 ### 1.5 Tests (Module 37 in `src/tests.zig`)
@@ -273,7 +273,7 @@ All arithmetic is unsigned integer with stated widths; iteration is by ascending
 
 ### 2.7 MCP surface (compatible for one epoch)
 
-- `mkaos_dream_cycle` input: publish `mode` (`"adhd"|"sterile"`) in the tool schema. Today the handler accepts it but `tools/list` omits it (O-drift). `decay_factor` maps `λ = 256 − f`.
+- `kyaotik_dream_cycle` input: publish `mode` (`"adhd"|"sterile"`) in the tool schema. Today the handler accepts it but `tools/list` omits it (O-drift). `decay_factor` maps `λ = 256 − f`.
 - Output keeps:
   - `hyperfocus_pathway` (= attention winner)
   - `lateral_leaps`
@@ -282,7 +282,7 @@ All arithmetic is unsigned integer with stated widths; iteration is by ascending
   - `creative_stash_saved` (always 0, **deprecated**, remove in 76)
 
   It adds `mass`, `invariant_violations`, `last_violation`.
-- `mkaos_synaptic_status` per synapse adds `stability`, `habituation`, `degree`; keeps `access_count` (= telemetry `touches`) and `tier` (derived).
+- `kyaotik_synaptic_status` per synapse adds `stability`, `habituation`, `degree`; keeps `access_count` (= telemetry `touches`) and `tier` (derived).
 
 ---
 

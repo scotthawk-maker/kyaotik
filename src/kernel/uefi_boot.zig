@@ -845,6 +845,7 @@ fn ensurePool(mp: ?*const mp_mod.MpServices) void {
         cpuid_mod.armBusLockCounter();
         ap_pool.start(m);
         llm_mod.pool = .{ .ctx = null, .run = ap_pool.run };
+        if (!ap_pool.started()) print("[AP-POOL] WARNING: firmware did not start the APs. A kexec parent may still hold them. Running on the BSP only; cold boot to restore full speed.\n", .{});
         print("[AP-POOL] Persistent AP Worker Pool online (Net Core: {}, Workers: {d})\n", .{
             ap_pool.isNetCoreActive(), ap_pool.g_n_workers,
         });
@@ -863,9 +864,14 @@ fn loadTier2FromLan() ?[]const u8 {
     return r.body;
 }
 
+fn logTier2Line(msg: []const u8) void {
+    print("{s}\n", .{msg});
+}
+
 fn loadTier2Subsystem(mp: ?*const mp_mod.MpServices) void {
     tier2_mod.page_alloc_fn = &allocPagesLocal;
     tier2_mod.page_free_fn = &freePagesLocal;
+    tier2_mod.log_fn = &logTier2Line;
     const blob = blk: {
         // 1. Fast Path: NVMe slot 3 (lfm25-8b-a1b with the Reese adapter, the default), then slot 7 (LFM3-1.7B-base, load on demand), then slot 1 (PCIe Gen 4 DMA).
         //    Each slot loads on its own: a model that fails to initialize must not leave Tier-2
@@ -957,33 +963,16 @@ fn loadTier2Subsystem(mp: ?*const mp_mod.MpServices) void {
     print("[TIER2] weights {d} bytes\n", .{blob.len});
     print("[TIER2] {s} (parallel={})\n", .{ tier2_mod.status_msg, llm_mod.pool != null });
 
-    if (tier2_mod.ready and global_storage_dev.present) {
-        if (global_storage_dev.readModelSlotHeader(tier2_mod.ADAPTER_SLOT)) |hdr| {
-            if (tier2_mod.isAutoloadableAdapter(&hdr)) {
-                autoload: {
-                    tier2_mod.adapterBegin(@intCast(hdr.model_bytes)) catch |err| {
-                        tier2_mod.adapterUnbind();
-                        print("[TIER2] adapter autoload failed: {s}\n", .{@errorName(err)});
-                        break :autoload;
-                    };
-                    if (global_storage_dev.readModelSlot(tier2_mod.ADAPTER_SLOT, tier2_mod.adapter_buf) == null) {
-                        tier2_mod.adapterUnbind();
-                        print("[TIER2] adapter autoload failed: dma read failed\n", .{});
-                        break :autoload;
-                    }
-                    tier2_mod.adapterCommit() catch |err| {
-                        tier2_mod.adapterUnbind();
-                        print("[TIER2] adapter autoload failed: {s}\n", .{@errorName(err)});
-                        break :autoload;
-                    };
-                    print("[TIER2] adapter autoloaded: {s} ({d} pairs, rank {d})\n", .{
-                        tier2_mod.adapter_name[0..tier2_mod.adapter_name_len],
-                        tier2_mod.adapter_pairs,
-                        tier2_mod.adapter_rank,
-                    });
-                }
-            }
+    if (tier2_mod.autoloadAdapterFromStorage(&global_storage_dev)) |loaded| {
+        if (loaded) {
+            print("[TIER2] adapter autoloaded: {s} ({d} pairs, rank {d})\n", .{
+                tier2_mod.adapter_name[0..tier2_mod.adapter_name_len],
+                tier2_mod.adapter_pairs,
+                tier2_mod.adapter_rank,
+            });
         }
+    } else |err| {
+        print("[TIER2] adapter autoload failed: {s}\n", .{@errorName(err)});
     }
 }
 
@@ -1800,7 +1789,7 @@ fn performDhcpNegotiation(drv: anytype, mac: [6]u8) NetConfig {
     var attempt: usize = 0;
     while (attempt < DHCP_DISCOVER_TRIES and offer_opt == null) : (attempt += 1) {
         if (attempt == 0) {
-            print("[DHCP] >> Broadcast DHCPDISCOVER (Option 53=1, Hint: {d}.{d}.{d}.{d}, Hostname: 'kaos-node')\n", .{ fallback_ip[0], fallback_ip[1], fallback_ip[2], fallback_ip[3] });
+            print("[DHCP] >> Broadcast DHCPDISCOVER (Option 53=1, Hint: {d}.{d}.{d}.{d}, Hostname: 'kyaotik-node')\n", .{ fallback_ip[0], fallback_ip[1], fallback_ip[2], fallback_ip[3] });
         } else {
             setColor(.yellow, .black);
             print("[DHCP] >> Re-transmitting DHCPDISCOVER (Attempt {d})...\n", .{attempt + 1});

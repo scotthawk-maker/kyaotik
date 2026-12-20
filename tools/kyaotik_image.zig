@@ -1,5 +1,5 @@
 //! Appliance media builder: one raw disk image that boots KaOS with Reese already in slot 1.
-//!   zig build image -- --ksf reese.ksf [--efi zig-out/bin/BOOTX64.efi] [--out kaos.img]
+//!   zig build image -- --ksf reese.ksf [--efi zig-out/bin/BOOTX64.efi] [--out kyaotik.img]
 //!
 //! Layout (512-byte sectors, every offset taken from storage.zig):
 //!   LBA 0             appliance MBR (storage.writeApplianceMbr)
@@ -85,14 +85,14 @@ const FileSink = struct {
 pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var efi_path: []const u8 = "zig-out/bin/BOOTX64.efi";
-    var out_path: []const u8 = "kaos.img";
+    var out_path: []const u8 = "kyaotik.img";
     var ksf_path: ?[]const u8 = null;
     var i: usize = 1;
     while (i + 1 < args.len) : (i += 2) {
         if (std.mem.eql(u8, args[i], "--efi")) efi_path = args[i + 1] else if (std.mem.eql(u8, args[i], "--out")) out_path = args[i + 1] else if (std.mem.eql(u8, args[i], "--ksf")) ksf_path = args[i + 1] else break;
     }
     if (i != args.len) {
-        std.debug.print("usage: kaos-image --ksf reese.ksf [--efi BOOTX64.efi] [--out kaos.img]\n", .{});
+        std.debug.print("usage: kyaotik-image --ksf reese.ksf [--efi BOOTX64.efi] [--out kyaotik.img]\n", .{});
         std.process.exit(2);
     }
     const gpa = init.gpa;
@@ -139,14 +139,14 @@ fn fatNext(fat: []const u8, c: u32) u32 {
     return std.mem.readInt(u32, fat[c * 4 ..][0..4], .little) & 0x0FFFFFFF;
 }
 
-test "kaos-image: ESP layout is valid FAT32 inside the gap" {
+test "kyaotik-image: ESP layout is valid FAT32 inside the gap" {
     const L = esp_fs.layout();
     try std.testing.expect(L.data_clusters >= 65525);
     try std.testing.expect(@as(u64, L.fat_sectors) * 128 >= L.data_clusters + 2);
     try std.testing.expectEqual(storage.ESP_SECTORS, RESERVED + NUM_FATS * L.fat_sectors + L.data_clusters);
 }
 
-test "kaos-image: image boots from the ESP and KaOS owns the disk" {
+test "kyaotik-image: image boots from the ESP and Kyaotik owns the disk" {
     const gpa = std.testing.allocator;
     const buf = try gpa.alloc(u8, (storage.MODEL_SLOT_REFLEX_LBA + 2048) * SECTOR);
     defer gpa.free(buf);
@@ -204,7 +204,7 @@ const SlotSink = struct {
     }
 };
 
-test "kaos-image: model lands in slot 1 with a header tier2 accepts" {
+test "kyaotik-image: model lands in slot 1 with a header tier2 accepts" {
     const gpa = std.testing.allocator;
     var model: [3 * ksf.SECTOR_SIZE + 100]u8 = undefined; // odd tail exercises the partial last sector
     for (&model, 0..) |*b, k| b.* = @truncate(k *% 13);

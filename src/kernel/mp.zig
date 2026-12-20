@@ -165,6 +165,13 @@ pub const MpServices = extern struct {
 
 var dispatch_event: ?uefi.Event = null;
 
+/// True once every AP started by startupAllAPsNoWait has returned (or none was started).
+pub fn apsDone() bool {
+    const ev = dispatch_event orelse return true;
+    const bs = uefi.system_table.boot_services orelse return true;
+    return bs.checkEvent(ev) catch true;
+}
+
 pub const ProcessorDetail = struct {
     index: usize = 0,
     apic_id: u64 = 0,

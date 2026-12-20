@@ -8,6 +8,7 @@
 //! with one approximation: every non-ASCII code point counts as a letter (\p{L}).
 
 const std = @import("std");
+const unicode_class = @import("unicode_class.zig");
 
 pub const TokenType = enum(i32) { normal = 1, unknown = 2, control = 3, user_defined = 4, unused = 5, byte = 6, _ };
 
@@ -444,8 +445,11 @@ inline fn charInfoAt(s: []const u8, i: usize) struct { cls: Class, len: usize } 
 }
 
 inline fn classifyCp(cp: u21) Class {
-    if (cp == 0x85 or cp == 0xA0 or cp == 0x3000 or (cp >= 0x2000 and cp <= 0x200A)) return .space;
-    return .letter;
+    return switch (unicode_class.lookup(cp) orelse return .letter) {
+        .digit => .digit,
+        .space => .space,
+        .other => .other,
+    };
 }
 
 /// Length in bytes of the pre-token starting at s[0] (s.len > 0).
@@ -515,8 +519,12 @@ pub fn preTokenLenDigits(s: []const u8, max_digits: u8) usize {
             const b = s[i];
             if (ascii_table[b] == .other) {
                 i += 1;
-            } else {
+            } else if (b < 0x80) {
                 break;
+            } else {
+                const c = charInfoAt(s, i);
+                if (c.cls != .other) break;
+                i += c.len;
             }
         }
         if (i > start_other) {

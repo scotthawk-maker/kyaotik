@@ -3788,7 +3788,7 @@ test "Reese updateSlotDelta GRAFT prunes sub-1% deltas and zeroes NaN/Inf" {
     try std.testing.expectEqualSlices(f32, &.{ 10.0, 0.0, -0.1, 0.0, 0.0, -2.0 }, &out);
 }
 
-test "mdns: packet loop probes on the lease tick and answers kaos.local from a LAN client" {
+test "mdns: packet loop probes on the lease tick and answers kyaotik.local from a LAN client" {
     const http = kaos.kernel.http;
     const net = kaos.kernel.net;
     const allocator = std.testing.allocator;
@@ -3824,9 +3824,9 @@ test "mdns: packet loop probes on the lease tick and answers kaos.local from a L
     try std.testing.expectEqual(@as(u32, 0xFFFF), sum);
     try std.testing.expectEqual(@as(u16, 5353), std.mem.readInt(u16, sent[36..38], .big));
 
-    // Skip the 250 ms probe wait, then a LAN client asks for kaos.local A.
+    // Skip the 250 ms probe wait, then a LAN client asks for kyaotik.local A.
     http.mdns_responder.?.phase = .announced;
-    const q = [_]u8{ 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 4, 'k', 'a', 'o', 's', 5, 'l', 'o', 'c', 'a', 'l', 0, 0, 1, 0, 1 };
+    const q = [_]u8{ 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 7, 'k', 'y', 'a', 'o', 't', 'i', 'k', 5, 'l', 'o', 'c', 'a', 'l', 0, 0, 1, 0, 1 };
     var frame: [128]u8 = undefined;
     const client_mac = [_]u8{ 0xAA, 0xBB, 0xCC, 0x00, 0x00, 0x50 };
     const flen = try net.buildUdpIpv4Frame(client_mac, .{ 0x01, 0x00, 0x5E, 0x00, 0x00, 0xFB }, .{ 10, 10, 1, 50 }, .{ 224, 0, 0, 251 }, 5353, 5353, &q, &frame);
@@ -6131,7 +6131,7 @@ test "In-Kernel WebMCP: tools/list, removed wallet tools, and wasm execution" {
     // 1. tools/list includes kaos_wasm_run
     const len1 = try server.handleHttpRequest("POST /mcp HTTP/1.1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", &res_buf);
     const res1 = res_buf[0..len1];
-    try std.testing.expect(std.mem.indexOf(u8, res1, "\"name\":\"kaos_wasm_run\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res1, "\"name\":\"kyaotik_wasm_run\"") != null);
 
     // 2. Module 12: the on-node wallet tools are gone from the catalogue and calls fail
     try std.testing.expect(std.mem.indexOf(u8, res1, "kaos_mint_wallet") == null);
@@ -7710,7 +7710,7 @@ test "In-Kernel WebMCP: Server Manifest & JSON-RPC 2.0 Tools Dispatch" {
     const get_mcp = "GET /mcp HTTP/1.1\r\n\r\n";
     const len1 = try server.handleHttpRequest(get_mcp, &res_buf);
     try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "\"name\": \"kaos-kernel-mcp\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "kaos_status") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "kyaotik_status") != null);
 
     // 2. POST /mcp initialize + notifications/initialized (202 Accepted with no JSON-RPC body)
     const init_req = "POST /mcp HTTP/1.1\r\nContent-Length: 46\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}";
@@ -7724,7 +7724,7 @@ test "In-Kernel WebMCP: Server Manifest & JSON-RPC 2.0 Tools Dispatch" {
     // 3. POST /mcp tools/list
     const tools_req = "POST /mcp HTTP/1.1\r\nContent-Length: 46\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}";
     const len3 = try server.handleHttpRequest(tools_req, &res_buf);
-    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len3], "\"name\":\"kaos_status\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len3], "\"name\":\"kyaotik_status\"") != null);
 
     // 4. POST /mcp tools/call kaos_status
     const call_status = "POST /mcp HTTP/1.1\r\nContent-Length: 78\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"kaos_status\"}}";
@@ -7764,10 +7764,10 @@ test "In-Kernel WebMCP: Pi Quad Autonomous Coding Primitives (write, read, edit,
     const tools_req = "POST /mcp HTTP/1.1\r\nContent-Length: 46\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}";
     const len1 = try server.handleHttpRequest(tools_req, &res_buf);
     const res1 = res_buf[0..len1];
-    try std.testing.expect(std.mem.indexOf(u8, res1, "\"name\":\"kaos_read_file\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res1, "\"name\":\"kaos_write_file\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res1, "\"name\":\"kaos_edit_file\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res1, "\"name\":\"kaos_exec\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res1, "\"name\":\"kyaotik_read_file\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res1, "\"name\":\"kyaotik_write_file\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res1, "\"name\":\"kyaotik_edit_file\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res1, "\"name\":\"kyaotik_exec\"") != null);
 
     // 2. tools/call kaos_write_file
     const write_req =
@@ -8155,16 +8155,16 @@ test "WebMCP: Extended Agent Tools (Health, Attribute Query, WAL Status)" {
     // 1. GET /mcp manifest contains all 3 new tools
     const get_mcp = "GET /mcp HTTP/1.1\r\n\r\n";
     const len1 = try server.handleHttpRequest(get_mcp, &res_buf);
-    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "kaos_system_health") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "kaos_bfs_attribute_query") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "kaos_wal_status") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "kyaotik_system_health") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "kyaotik_bfs_attribute_query") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "kyaotik_wal_status") != null);
 
     // 2. POST /mcp tools/list contains schemas for all 3 tools
     const tools_req = "POST /mcp HTTP/1.1\r\nContent-Length: 46\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}";
     const len2 = try server.handleHttpRequest(tools_req, &res_buf);
-    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len2], "kaos_system_health") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len2], "kaos_bfs_attribute_query") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len2], "kaos_wal_status") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len2], "kyaotik_system_health") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len2], "kyaotik_bfs_attribute_query") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len2], "kyaotik_wal_status") != null);
 
     // 3. POST /mcp tools/call kaos_system_health
     const call_health = "POST /mcp HTTP/1.1\r\nContent-Length: 85\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"kaos_system_health\"}}";
@@ -8876,12 +8876,12 @@ test "Phase 5: WebMCP Tools (mkaos_tensor_infer, mkaos_cell_*, mkaos_zeroheap_st
     const req_manifest = "GET /mcp HTTP/1.1\r\nHost: 10.10.1.115:8080\r\n\r\n";
     const len_man = try server.handleHttpRequest(req_manifest, &res_buf);
     const res_man = res_buf[0..len_man];
-    try std.testing.expect(std.mem.indexOf(u8, res_man, "mkaos_tensor_infer") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_man, "kyaotik_tensor_infer") != null);
     try std.testing.expect(std.mem.indexOf(u8, res_man, "mkaos_quantum_status") == null); // removed in Module 12
-    try std.testing.expect(std.mem.indexOf(u8, res_man, "mkaos_cell_list") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res_man, "mkaos_zeroheap_status") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res_man, "mkaos_reson_status") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res_man, "mkaos_reson_infer") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_man, "kyaotik_cell_list") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_man, "kyaotik_zeroheap_status") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_man, "kyaotik_reson_status") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_man, "kyaotik_reson_infer") != null);
 
     // 2. Call mkaos_tensor_infer
     const req_tensor = "POST /mcp HTTP/1.1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":30,\"method\":\"tools/call\",\"params\":{\"name\":\"mkaos_tensor_infer\"}}";
@@ -10303,11 +10303,11 @@ test "KaOS-WebMCP-Upgrades: In-House Tools Dispatch (kaos_algo_*, mkaos_ap_dispa
     const req_man = "GET /mcp HTTP/1.1\r\nHost: 10.10.1.115:8080\r\n\r\n";
     const len_man = try server.handleHttpRequest(req_man, &res_buf);
     const res_man = res_buf[0..len_man];
-    try std.testing.expect(std.mem.indexOf(u8, res_man, "kaos_algo_deploy") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res_man, "kaos_algo_status") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res_man, "kaos_algo_step") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res_man, "mkaos_ap_dispatch") != null);
-    try std.testing.expect(std.mem.indexOf(u8, res_man, "kaos_hud_render") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_man, "kyaotik_algo_deploy") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_man, "kyaotik_algo_status") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_man, "kyaotik_algo_step") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_man, "kyaotik_ap_dispatch") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_man, "kyaotik_hud_render") != null);
 
     // 2. Call mkaos_ap_dispatch
     const req_ap = "POST /mcp HTTP/1.1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":40,\"method\":\"tools/call\",\"params\":{\"name\":\"mkaos_ap_dispatch\",\"arguments\":{\"task_type\":\"wasm_step\",\"arg0\":\"50\",\"arg1\":\"100\"}}}";
@@ -10472,8 +10472,8 @@ test "WebMCP Outbound Internet Tools (kaos_dns_lookup, kaos_web_fetch)" {
     var tools_buf: [24576]u8 = undefined;
     const tools_len = try server.handleHttpRequest("GET /mcp HTTP/1.1\r\n\r\n", &tools_buf);
     const tools_res = tools_buf[0..tools_len];
-    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kaos_dns_lookup") != null);
-    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kaos_web_fetch") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kyaotik_dns_lookup") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kyaotik_web_fetch") != null);
 
     // 2. Call kaos_dns_lookup
     var res_buf: [4096]u8 = undefined;
@@ -11238,8 +11238,8 @@ test "WebMCP Security Tools (kaos_verify_payload, kaos_security_audit)" {
     var tools_buf: [24576]u8 = undefined;
     const tools_len = try server.handleHttpRequest("GET /mcp HTTP/1.1\r\n\r\n", &tools_buf);
     const tools_res = tools_buf[0..tools_len];
-    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kaos_verify_payload") != null);
-    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kaos_security_audit") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kyaotik_verify_payload") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kyaotik_security_audit") != null);
 
     // 2. Call kaos_security_audit
     var res_buf: [4096]u8 = undefined;
@@ -11417,8 +11417,8 @@ test "WebMCP Firewall Tools and Ingress Tarpit" {
     var tools_buf: [24576]u8 = undefined;
     const tools_len = try server.handleHttpRequest("GET /mcp HTTP/1.1\r\n\r\n", &tools_buf);
     const tools_res = tools_buf[0..tools_len];
-    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kaos_firewall_status") != null);
-    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kaos_firewall_configure") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kyaotik_firewall_status") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kyaotik_firewall_configure") != null);
 
     // 2. Call kaos_firewall_status
     var res_buf: [4096]u8 = undefined;
@@ -11770,8 +11770,8 @@ test "RFC 3596 DNS AAAA Resolution and WebMCP IPv6 Tools" {
     var tools_buf: [24576]u8 = undefined;
     const tools_len = try server.handleHttpRequest("GET /mcp HTTP/1.1\r\n\r\n", &tools_buf);
     const tools_res = tools_buf[0..tools_len];
-    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kaos_ipv6_status") != null);
-    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kaos_dns_lookup_aaaa") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kyaotik_ipv6_status") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kyaotik_dns_lookup_aaaa") != null);
 
     // 3. Call kaos_ipv6_status
     var res_buf: [4096]u8 = undefined;
@@ -12064,9 +12064,9 @@ test "ACPI Power Management, CPU Idle Metrics, Cycle Watchdog Preemption & WebMC
     var tools_buf: [24576]u8 = undefined;
     const tools_len = try server.handleHttpRequest("GET /mcp HTTP/1.1\r\n\r\n", &tools_buf);
     const tools_res = tools_buf[0..tools_len];
-    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kaos_clock_status") != null);
-    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kaos_keyboard_status") != null);
-    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kaos_power_status") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kyaotik_clock_status") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kyaotik_keyboard_status") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kyaotik_power_status") != null);
 
     var res_buf: [4096]u8 = undefined;
 
@@ -12164,7 +12164,7 @@ test "Native In-Kernel MCP SSE Streaming & Multi-Mind Dialectical Dialogue Engin
     var tools_buf: [24576]u8 = undefined;
     const tools_len = try server.handleHttpRequest("GET /mcp HTTP/1.1\r\n\r\n", &tools_buf);
     const tools_res = tools_buf[0..tools_len];
-    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kaos_converse") != null);
+    try std.testing.expect(std.mem.indexOf(u8, tools_res, "kyaotik_converse") != null);
 
     // 3c. Invoke kaos_converse addressing Junie
     var res_buf: [4096]u8 = undefined;
@@ -12225,7 +12225,7 @@ test "Physical Chassis Touch Authentication & Acoustic Chimes (Tool #73 kaos_aut
     // 4. Verify manifest lists kaos_auth_pair as Tool #73
     const get_mcp = "GET /mcp HTTP/1.1\r\n\r\n";
     const len_man = try server.handleHttpRequest(get_mcp, &res_buf);
-    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len_man], "kaos_auth_pair") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len_man], "kyaotik_auth_pair") != null);
 
     // 5. Mutating tool is blocked under quarantine
     const call_blocked = "POST /mcp HTTP/1.1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"mkaos_tensor_infer\"}}";
@@ -12623,7 +12623,7 @@ test "HTTP CORS: no wildcard, allowlisted fleet origins only, strict host parsin
     const cl_end = std.mem.indexOfScalarPos(u8, res_get, cl_at, '\r').?;
     const content_len = try std.fmt.parseInt(usize, res_get[cl_at..cl_end], 10);
     try std.testing.expectEqual(content_len, res_get.len - (hdr_end + 4));
-    try std.testing.expect(std.mem.indexOf(u8, res_get[hdr_end + 4 ..], "kaos_auth_pair") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_get[hdr_end + 4 ..], "kyaotik_auth_pair") != null);
 }
 
 test "Node-subnet trust: 192.168.1.50/24 node gets CORS and lockdown from its own subnet, not 10.10.1.0/24" {
@@ -14219,8 +14219,8 @@ test "Module 15 upstream: MCP submit/result tools use the pinned target" {
     var res: [32768]u8 = undefined;
 
     const man = res[0..try server.handleHttpRequest("GET /mcp HTTP/1.1\r\n\r\n", &res)];
-    try std.testing.expect(std.mem.indexOf(u8, man, "kaos_upstream_submit") != null);
-    try std.testing.expect(std.mem.indexOf(u8, man, "kaos_upstream_result") != null);
+    try std.testing.expect(std.mem.indexOf(u8, man, "kyaotik_upstream_submit") != null);
+    try std.testing.expect(std.mem.indexOf(u8, man, "kyaotik_upstream_result") != null);
 
     // A caller-supplied host is ignored: the job always targets 10.10.1.212:11434
     const submit = "POST /mcp HTTP/1.1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"kaos_upstream_submit\",\"arguments\":{\"prompt\":\"hello\",\"host\":\"169.254.169.254\",\"url\":\"http://evil/\"}}}";
@@ -15159,7 +15159,7 @@ test "sovereign edge ingestion: kaos_model_pull initiates autonomous outbound HT
 
     // 1. Tool listed in /mcp manifest
     const man = res[0..try server.handleHttpRequest("GET /mcp HTTP/1.1\r\n\r\n", &res)];
-    try std.testing.expect(std.mem.indexOf(u8, man, "kaos_model_pull") != null);
+    try std.testing.expect(std.mem.indexOf(u8, man, "kyaotik_model_pull") != null);
 
     // 2. Submit model pull
     const submit = "POST /mcp HTTP/1.1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"kaos_model_pull\",\"arguments\":{\"url\":\"http://10.10.1.110:9000/models/test-0.5b.gguf\",\"name\":\"test_pull\"}}}";
@@ -18829,7 +18829,7 @@ test "Module 49c: CPU-vendor tools are hidden and refused on the other vendor; u
     const intel = kaos.kernel.cpuid.vendor() == .intel;
     const list = buf[0..try server.handleHttpRequest("POST /mcp HTTP/1.1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}", &buf)];
     try std.testing.expectEqual(intel, has(list, "kaos_heci_probe"));
-    try std.testing.expect(has(list, "kaos_msr_telemetry"));
+    try std.testing.expect(has(list, "kyaotik_msr_telemetry"));
     // tools/list is valid JSON (no trailing comma when a tool is skipped)
     const body = list[std.mem.indexOf(u8, list, "{\"jsonrpc\"").?..];
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, body, .{});
@@ -21717,7 +21717,7 @@ test "KaOS v2 hotrelp: WebMCP In-Kernel tools/call Dynamic Live Reloading e2e" {
 
     // 1. Verify kaos_hotrelp exists in tools/list
     const len1 = try server.handleHttpRequest("POST /mcp HTTP/1.1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", &res_buf);
-    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "\"name\":\"kaos_hotrelp\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "\"name\":\"kyaotik_hotrelp\"") != null);
 
     // 2. Load cell 0 via WebMCP
     const hex1 = std.fmt.bytesToHex(&wasm_cell_v1, .lower);
@@ -21880,7 +21880,7 @@ test "KaOS v2 diskstream: WebMCP In-Kernel tools/call Dynamic Streaming e2e" {
 
     // 1. Verify kaos_diskstream exists in tools/list
     const len1 = try server.handleHttpRequest("POST /mcp HTTP/1.1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", &res_buf);
-    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "\"name\":\"kaos_diskstream\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "\"name\":\"kyaotik_diskstream\"") != null);
 
     // 2. Open stream via WebMCP
     const req2 = "POST /mcp HTTP/1.1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"kaos_diskstream\",\"arguments\":{\"action\":\"open\",\"id\":0,\"name\":\"nvme_mcp_stream\",\"lba\":2048,\"bytes\":4096}}}";
@@ -21994,7 +21994,7 @@ test "KaOS v2 synergy: WebMCP In-Kernel tools/call Dynamic Execution e2e" {
 
     // 1. Verify kaos_synergy exists in tools/list
     const len1 = try server.handleHttpRequest("POST /mcp HTTP/1.1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", &res_buf);
-    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "\"name\":\"kaos_synergy\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, res_buf[0..len1], "\"name\":\"kyaotik_synergy\"") != null);
 
     // 2. Query status via WebMCP
     const req2 = "POST /mcp HTTP/1.1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"kaos_synergy\",\"arguments\":{\"action\":\"status\"}}}";
@@ -29092,4 +29092,225 @@ test "Installer: Btrfs-style data at LBA 128 is not blank" {
     d.blankTables();
     @memcpy(d.img[128 * 512 + 64 ..][0..8], "_BHRfS_M");
     try std.testing.expectEqual(inst_storage.PartitionSignature.unknown, d.dev.detectPartitionType());
+}
+
+test "kyaotik_ tool names alias the kaos_ registry" {
+    const http = kaos.kernel.http;
+    try std.testing.expectEqualStrings("kaos_read_file", http.canonicalToolName("kyaotik_read_file"));
+    try std.testing.expectEqualStrings("mkaos_synaptic_status", http.canonicalToolName("kyaotik_synaptic_status"));
+    try std.testing.expectEqualStrings("kaos_read_file", http.canonicalToolName("kaos_read_file"));
+    try std.testing.expectEqualStrings("kyaotik_no_such_tool", http.canonicalToolName("kyaotik_no_such_tool"));
+    var buf: [128]u8 = undefined;
+    var w = std.Io.Writer.fixed(&buf);
+    try http.writePublicNames(&w, "use kaos_exec or mkaos_cell_list, not xkaos_y");
+    try std.testing.expectEqualStrings("use kyaotik_exec or kyaotik_cell_list, not xkaos_y", w.buffered());
+}
+
+test "fuzz: 20,000 mutated KSF images never crash verify, and accepted images stay in bounds" {
+    const ksf = kaos.kernel.ksf;
+    const S = ksf.SECTOR_SIZE;
+    const seed = @embedFile("fixtures/tiny-reese.ksf");
+    const buf = try std.testing.allocator.alloc(u8, seed.len);
+    defer std.testing.allocator.free(buf);
+    var prng = std.Random.DefaultPrng.init(0x4B534646);
+    const rnd = prng.random();
+    const tt = @as(usize, std.mem.readInt(u32, seed[@offsetOf(ksf.Header, "tensor_table_lba")..][0..4], .little)) * S;
+    var accepted: usize = 0;
+    for (0..20_000) |_| {
+        @memcpy(buf, seed);
+        // An attacker controls the optional CRC block too: drop it so mutants reach the bounds checks.
+        if (rnd.boolean()) @memset(buf[ksf.INTEGRITY_OFFSET..][0..4], 0);
+        for (0..1 + rnd.uintLessThan(usize, 4)) |_| {
+            const region = if (rnd.boolean()) buf[0..S] else buf[tt..][0..S];
+            const off = rnd.uintLessThan(usize, region.len / 8) * 8;
+            switch (rnd.uintLessThan(u8, 3)) {
+                0 => region[rnd.uintLessThan(usize, region.len)] = rnd.int(u8),
+                1 => std.mem.writeInt(u64, region[off..][0..8], rnd.int(u64), .little),
+                else => std.mem.writeInt(u64, region[off..][0..8], std.math.maxInt(u64) - rnd.uintLessThan(u64, 4), .little),
+            }
+        }
+        _ = ksf.verify(buf, 1) catch {};
+        const h = ksf.verify(buf, 0) catch continue;
+        accepted += 1;
+        // verify's promise: every tensor lies inside the file.
+        const t0 = @as(usize, h.tensor_table_lba) * S;
+        for (0..h.tensor_count) |i| {
+            const d = std.mem.bytesToValue(ksf.TensorDesc, buf[t0 + i * @sizeOf(ksf.TensorDesc) ..][0..@sizeOf(ksf.TensorDesc)]);
+            const end = std.math.add(u64, std.math.mul(u64, d.lba_offset, S) catch return error.TensorEndOverflow, d.byte_size) catch return error.TensorEndOverflow;
+            try std.testing.expect(end <= buf.len);
+        }
+    }
+    std.debug.print("\n  [KSF FUZZ] 20000 mutants: {d} accepted, 0 crashes\n", .{accepted});
+    try std.testing.expect(accepted > 0);
+}
+
+test "fuzz: 50,000 mutated request heads and udp_stage bodies never crash the HTTP parsers" {
+    const http = kaos.kernel.http;
+    const seeds = [_][]const u8{
+        "POST /mcp HTTP/1.1\r\nHost: n\r\nContent-Length: 42\r\n\r\n",
+        "GET /health?x=1 HTTP/1.1\r\n\r\n",
+        "DELETE /api/v1/models/3 HTTP/1.0\n\n",
+        "{\"slot\":5,\"offset\":4096,\"size\":4096,\"total\":8192}",
+        "{\"slot\":4,\"size\":8192}",
+    };
+    var prng = std.Random.DefaultPrng.init(0x48545450);
+    const rnd = prng.random();
+    var work: [96]u8 = undefined;
+    var heads: usize = 0;
+    var stages: usize = 0;
+    for (0..50_000) |iter| {
+        const s = seeds[iter % seeds.len];
+        @memcpy(work[0..s.len], s);
+        var len = s.len;
+        for (0..1 + rnd.uintLessThan(usize, 4)) |_| {
+            switch (rnd.uintLessThan(u8, 4)) {
+                0 => work[rnd.uintLessThan(usize, len)] = rnd.int(u8),
+                1 => work[rnd.uintLessThan(usize, len)] = "\r\n :?{}\"0-9"[rnd.uintLessThan(usize, 12)],
+                2 => len = 1 + rnd.uintLessThan(usize, len),
+                else => if (len < work.len) {
+                    work[len] = rnd.int(u8);
+                    len += 1;
+                },
+            }
+        }
+        const raw = work[0..len];
+        if (http.parseRequestHead(raw)) |h| {
+            heads += 1;
+            try std.testing.expect(h.head_len <= raw.len);
+            try std.testing.expect(@intFromPtr(h.path.ptr) >= @intFromPtr(raw.ptr) and @intFromPtr(h.path.ptr) + h.path.len <= @intFromPtr(raw.ptr) + raw.len);
+        }
+        if (http.parseUdpStage(raw)) |p| {
+            stages += 1;
+            try std.testing.expect(p.offset % 4096 == 0);
+        }
+    }
+    std.debug.print("\n  [HTTP FUZZ] 50000 mutants: {d} heads parsed, {d} udp_stage plans, 0 crashes\n", .{ heads, stages });
+    try std.testing.expect(heads > 100);
+}
+
+test "fuzz: 6,000 KSF images with mutated vocab, merge and pool tables never crash the tokenizer load" {
+    const ksf = kaos.kernel.ksf;
+    const bpe = kaos.kernel.bpe;
+    const S = ksf.SECTOR_SIZE;
+    const gpa = std.testing.allocator;
+    const fixtures = [_][]const u8{ @embedFile("fixtures/tiny-reese.ksf"), @embedFile("fixtures/tiny-reese-fwd.ksf") };
+    var prng = std.Random.DefaultPrng.init(0x544F4B46);
+    const rnd = prng.random();
+    var loaded: usize = 0;
+    var pooled: usize = 0;
+    for (0..6000) |iter| {
+        const seed = fixtures[iter % fixtures.len];
+        const buf = try gpa.alignedAlloc(u8, .fromByteUnits(S), seed.len);
+        defer gpa.free(buf);
+        @memcpy(buf, seed);
+        const n_sec: u32 = @intCast(seed.len / S);
+        // Half the time, give the file a token pool somewhere inside it and mark it KSF v2.
+        if (rnd.boolean()) {
+            std.mem.writeInt(u32, buf[4..8], 2, .little);
+            const lba = 1 + rnd.uintLessThan(u32, n_sec - 1);
+            const secs = 1 + rnd.uintLessThan(u32, @min(2, n_sec - lba));
+            std.mem.writeInt(u32, buf[4064..][0..4], lba, .little);
+            std.mem.writeInt(u32, buf[4068..][0..4], secs, .little);
+            std.mem.writeInt(u32, buf[4072..][0..4], rnd.uintLessThan(u32, secs * @as(u32, S) + 1), .little);
+        }
+        const vocab = @as(usize, std.mem.readInt(u32, buf[168..172], .little)) * S;
+        const merge = @as(usize, std.mem.readInt(u32, buf[180..184], .little)) * S;
+        for (0..1 + rnd.uintLessThan(usize, 6)) |_| {
+            const region = switch (rnd.uintLessThan(u8, 3)) {
+                0 => buf[0..S],
+                1 => if (vocab > 0) buf[vocab..][0..S] else buf[0..S],
+                else => if (merge > 0) buf[merge..][0..S] else buf[0..S],
+            };
+            // Bias toward the length and offset fields of 64-byte TokenDesc and 32-byte MergeDesc entries.
+            const field_offs = [_]usize{ 0, 4, 8, 10, 12, 14, 16 };
+            const at = rnd.uintLessThan(usize, region.len / 32) * 32 + field_offs[rnd.uintLessThan(usize, field_offs.len)];
+            switch (rnd.uintLessThan(u8, 3)) {
+                0 => region[at] = rnd.int(u8),
+                1 => std.mem.writeInt(u16, region[at..][0..2], rnd.int(u16), .little),
+                else => std.mem.writeInt(u32, region[at..][0..4], rnd.int(u32), .little),
+            }
+        }
+        const h = ksf.verify(buf, 0) catch continue;
+        var arena = std.heap.ArenaAllocator.init(gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const tds = ksf.parseTokenTable(buf, h.vocab_table_lba, h.vocab_count);
+        const mds = ksf.parseMergeTable(buf, h.merge_table_lba, h.merge_count);
+        const pool = ksf.tokenPool(h, buf);
+        if (pool.len > 0) pooled += 1;
+        const toks = try a.alloc([]const u8, tds.len);
+        const types = try a.alloc(i32, tds.len);
+        for (tds, 0..) |*td, i| {
+            toks[i] = td.fullText(pool);
+            types[i] = td.token_type;
+        }
+        const merges = try a.alloc([]const u8, mds.len);
+        for (mds, 0..) |*md, i| merges[i] = md.fullText(pool);
+        const tok = bpe.Tokenizer.init(a, toks, types, merges) catch continue;
+        loaded += 1;
+        var ids: [256]u32 = undefined;
+        const n = tok.encode("Hello, мир 世界 ، 123 \u{1F600}\n\tend", &ids);
+        var out: [512]u8 = undefined;
+        for (ids[0..n]) |id| _ = tok.decodeToken(id, &out);
+        for (0..8) |_| _ = tok.decodeToken(rnd.int(u32), &out);
+    }
+    std.debug.print("\n  [TOKENIZER FUZZ] 6000 mutants: {d} tokenizers loaded, {d} with a pool, 0 crashes\n", .{ loaded, pooled });
+    try std.testing.expect(loaded > 100);
+}
+
+test "fuzz: 4,000 MCP tools/call requests with hostile arguments never crash the server" {
+    const allocator = std.testing.allocator;
+    const saved_level = std.testing.log_level;
+    std.testing.log_level = .err;
+    defer std.testing.log_level = saved_level;
+    var engine = try engine_mod.ConsensusEngine.init(allocator, 1337, [_]u8{0xCC} ** 32);
+    defer engine.deinit();
+    var server = kaos.kernel.http.HttpServer.init(allocator, &engine, [_]u8{ 0x52, 0x54, 0x00, 0x12, 0x34, 0x56 }, [_]u8{ 10, 10, 1, 75 }, 8080);
+    const res_buf = try allocator.alloc(u8, 1 << 20);
+    defer allocator.free(res_buf);
+
+    // Tool names from the live catalogue, minus tools that act on hardware, disks, power, the network or long jobs.
+    const list_len = try server.handleHttpRequest("POST /mcp HTTP/1.1\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", res_buf);
+    const catalogue = try allocator.dupe(u8, res_buf[0..list_len]);
+    defer allocator.free(catalogue);
+    const deny = [_][]const u8{ "write", "edit", "format", "reboot", "poweroff", "kexec", "install", "stage", "load", "mine", "learn", "commit", "delete", "unload", "fan", "enroll", "rotate", "revoke", "pair", "exec", "fetch", "web", "dns", "generate", "chat", "bench", "dream", "chaos", "apoptosis", "hotswap", "msr", "volta", "vram", "thermal", "power", "net_", "renegotiate", "firewall", "flow_", "stream", "diskstream", "simd", "tensor", "infer", "think", "research", "step", "reflex", "seal", "persist", "broadcast", "dispatch", "inject", "sample", "embed", "rowhammer", "hud", "cpu", "telemetry", "probe", "fecs", "mclk", "dgemma", "subagent", "reap", "model_select", "watchdog", "wasm_run", "synergy", "decide", "route", "synapse", "touch" };
+    var names: std.ArrayList([]const u8) = .empty;
+    defer names.deinit(allocator);
+    var it = std.mem.splitSequence(u8, catalogue, "\"name\":\"");
+    _ = it.next();
+    outer: while (it.next()) |rest| {
+        const name = rest[0 .. std.mem.indexOfScalar(u8, rest, '"') orelse continue];
+        for (deny) |d| if (std.mem.indexOf(u8, name, d) != null) continue :outer;
+        for (names.items) |n| if (std.mem.eql(u8, n, name)) continue :outer;
+        try names.append(allocator, name);
+    }
+    try std.testing.expect(names.items.len >= 5);
+
+    const keys = [_][]const u8{ "slot", "path", "text", "offset", "size", "n", "query", "model", "id", "name", "arch", "limit", "count", "lines", "prompt", "key", "value", "address", "hex", "bytes" };
+    const vals = [_][]const u8{ "-1", "0", "18446744073709551615", "99999999999999999999999", "1e308", "-0.0", "\"\"", "\"..\\\\..\\\\x\"", "\"/../../etc\"", "\"\\u0000\\ud800\"", "\"%n%s%x\"", "null", "true", "[]", "{}", "[[[[[[[[1]]]]]]]]", "\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"", "4294967296", "\"0x\"", "\"0xZZ\"" };
+    var prng = std.Random.DefaultPrng.init(0x4D435046);
+    const rnd = prng.random();
+    var req_buf: [2048]u8 = undefined;
+    var calls: usize = 0;
+    var results: usize = 0;
+    for (0..4000) |iter| {
+        var w: std.Io.Writer = .fixed(&req_buf);
+        const name = names.items[iter % names.items.len];
+        try w.print("POST /mcp HTTP/1.1\r\n\r\n{{\"jsonrpc\":\"2.0\",\"id\":{d},\"method\":\"tools/call\",\"params\":{{\"name\":\"{s}\",\"arguments\":{{", .{ iter, name });
+        for (0..rnd.uintLessThan(usize, 5)) |k| {
+            if (k > 0) try w.writeAll(",");
+            try w.print("\"{s}\":{s}", .{ keys[rnd.uintLessThan(usize, keys.len)], vals[rnd.uintLessThan(usize, vals.len)] });
+        }
+        try w.writeAll("}}}");
+        const req = w.buffered();
+        // A quarter of requests also get raw byte damage in the JSON body.
+        if (iter % 4 == 0) for (0..1 + rnd.uintLessThan(usize, 3)) |_| {
+            req[22 + rnd.uintLessThan(usize, req.len - 22)] = "{}[]\",:\\0x\x00\xff"[rnd.uintLessThan(usize, 13)];
+        };
+        const n = server.handleHttpRequest(req, res_buf) catch continue;
+        calls += 1;
+        if (std.mem.indexOf(u8, res_buf[0..n], "\"result\"") != null) results += 1;
+    }
+    std.debug.print("\n  [MCP FUZZ] 4000 calls over {d} tools: {d} answered, {d} reached a tool result, 0 crashes\n", .{ names.items.len, calls, results });
+    try std.testing.expect(calls > 1000);
 }

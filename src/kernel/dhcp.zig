@@ -163,8 +163,8 @@ pub fn buildDiscover(mac: [6]u8, xid: u32, preferred_ip: ?[4]u8, out_frame: []u8
         opt_idx += 6;
     }
 
-    // Option 12: Host Name = "kaos-node"
-    const hostname = "kaos-node";
+    // Option 12: Host Name = "kyaotik-node"
+    const hostname = "kyaotik-node";
     out_frame[opt_idx] = DHCP_OPT_HOSTNAME;
     out_frame[opt_idx + 1] = @intCast(hostname.len);
     @memcpy(out_frame[opt_idx + 2 .. opt_idx + 2 + hostname.len], hostname);
@@ -335,8 +335,8 @@ pub fn buildRequest(
     @memcpy(out_frame[opt_idx + 2 .. opt_idx + 6], &server_id);
     opt_idx += 6;
 
-    // Option 12: Host Name = "kaos-node"
-    const hostname = "kaos-node";
+    // Option 12: Host Name = "kyaotik-node"
+    const hostname = "kyaotik-node";
     out_frame[opt_idx] = DHCP_OPT_HOSTNAME;
     out_frame[opt_idx + 1] = @intCast(hostname.len);
     @memcpy(out_frame[opt_idx + 2 .. opt_idx + 2 + hostname.len], hostname);

@@ -18,9 +18,9 @@ addresses). Build process and tweak flags for users: [RELEASE.md](RELEASE.md).
 ## Gate 1: Access control (homelab, trusted LAN)
 
 - ✅ **Access mode: open, optional token** (the maintainer, 2026-12-03). `-Dopen-core` now defaults to `true`; enrolling a
-  token (`kaos_auth_enroll`) switches the node to token mode; `-Dopen-core=false` builds a locked image.
+  token (`kyaotik_auth_enroll`) switches the node to token mode; `-Dopen-core=false` builds a locked image.
   Documented in GETTING_STARTED.md step 4 and RELEASE.md.
-- ✅ **Agent token (when enrolled).** 128-bit random, `kaos_agent_` prefix, rotated on disarm
+- ✅ **Agent token (when enrolled).** 128-bit random, `kyaotik_agent_` prefix, rotated on disarm
   (`rotateAgentKey`, `http.zig:3631`); stored as SHA-256 in BFS `/kos/auth`, compared in constant time (`:3078`).
 - ✅ **No dev backdoor in release.** `DEV_BACKDOOR_KEY` exists only in test builds (`http.zig:102-104`); the
   `bypass` action fails closed (`:4364`).
@@ -45,7 +45,7 @@ addresses). Build process and tweak flags for users: [RELEASE.md](RELEASE.md).
 - ✅ **UEFI firmware watchdog disarmed** at early boot: `_setWatchdogTimer(0, 0x10000, ...)` (`uefi_boot.zig:2208`).
 - ✅ **Chipset watchdog (AMD FCH).** Armed at boot with 600 s (`uefi_boot.zig:2217-2218`, `watchdog.zig:30`);
   kicked by the main loop, LLM yields and storage waits. Proven on the BD795M 2026-12-09 (the maintainer on site): MCP
-  `kaos_watchdog test_expire` stopped the kicks, the board reset after 600 s, and `fired_at_boot` read `true` after
+  `kyaotik_watchdog test_expire` stopped the kicks, the board reset after 600 s, and `fired_at_boot` read `true` after
   boot. The ITE IT8613 backend is still unproven (it did not reset the alpha node, `watchdog.zig:5`).
 - 🟡 **Idle sleep.** The main loop calls `cpuIdleSleep()` (`uefi_boot.zig:1538`, `:2056`), which is 32× `pause`, no
   `hlt` (`acpi.zig:113`). Idle temperature is fine anyway (next item).
@@ -86,9 +86,9 @@ addresses). Build process and tweak flags for users: [RELEASE.md](RELEASE.md).
 - ✅ **GFX tests** (2, in `src/tests.zig`) run by default. GFX is off in release images.
 - ✅ **Soak: 48 h PASS on RC10** (image `0b9312d975f8`, os-dev up to 2fbdfa6), 2026-12-05 21:32 to 2026-12-07
   21:32 EST, Instella and the embed lane loaded: health 2839/2839 (100.00 %), 0 outages, chat 568/568 (0 empty,
-  p50 3.39 s, p95 3.43 s), MCP `kaos_status` 568/568, free memory flat (6441 → 6437 MB), max 54 °C (median 47),
+  p50 3.39 s, p95 3.43 s), MCP `kyaotik_status` 568/568, free memory flat (6441 → 6437 MB), max 54 °C (median 47),
   tok/s 28.4 first quarter vs 28.3 last, no watchdog resets, no NVMe write errors, 0 client socket errors
-  (`kaos-data/soak/soak_report.py`). `net_stress` PASS 3/3 on RC10. Link renegotiation recovers in ~4.7 s
+  (soak report script, not in this repo). `net_stress` PASS 3/3 on RC10. Link renegotiation recovers in ~4.7 s
   (one flap). First post-release item: the RTL8125 init rework.
 - ✅ **Soak: v0.1 final.** 24 h PASS on `c64c127f` (2026-12-13 15:22 to 2026-12-14 15:22): health 1374/1374,
   chat 275/275, MCP 275/275, flat memory 23922 MB, max 49 °C, tok/s 28.9 first and last quarter. 8 h PASS on the
@@ -124,10 +124,10 @@ addresses). Build process and tweak flags for users: [RELEASE.md](RELEASE.md).
   chat model loaded from the node's own NVMe (no LAN weight server), chat and MCP answer, a BFS file written
   under the dev image read back intact. Then the dev image was restored.
 - ✅ **PXE deploy.** Copy to `<tftp-server>:/srv/tftp/BOOTX64.EFI` (and any netboot.xyz menu copy; back up the
-  old image first); `POST /api/reboot` (or MCP `kaos_reboot`); confirm `RRQ from <node-ip> filename BOOTX64.EFI`
+  old image first); `POST /api/reboot` (or MCP `kyaotik_reboot`); confirm `RRQ from <node-ip> filename BOOTX64.EFI`
   in the TFTP server log (`journalctl -u tftpd-hpa`). Done ~20 times on 2026-12-03.
 - 🟡 **Post-deploy regression.** `scripts/node_check.ps1` exists; baselines date from 2026-11-04 (LLaDA era).
-- ✅ **In-kernel installer** (`kaos_install`, `POST /api/storage/install`). Hardware test on the Minisforum
+- ✅ **In-kernel installer** (`kyaotik_install`, `POST /api/storage/install`). Hardware test on the Minisforum
   2026-12-13 (the maintainer on site): USB boot, install `source:"boot"` wrote only LBA 0 and the ESP (LBA 36864-131071),
   `verified:true`, `formatted:false`, `Boot0000` added; the node then booted from its NVMe without USB or PXE, and
   the BFS `state_root` was unchanged. A PXE boot or a boot from the target disk is refused (`BootDiskUnknown`,

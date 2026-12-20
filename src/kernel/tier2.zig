@@ -81,6 +81,17 @@ pub var prompt_cache: PromptCache = .{};
 /// Per-call switch (kaos_generate prompt_cache=false) to force a full prefill for equivalence checks.
 pub var prompt_cache_enabled: bool = true;
 pub var last_cache_hit: bool = false;
+/// LoRA bindings changed since the snapshot was filled: refill in place before the next match.
+var prompt_cache_stale: bool = false;
+
+/// Call only where the session is about to be restored or reset: a stale refill runs through sess.
+fn promptCacheMatches(ids: []const u32) bool {
+    if (prompt_cache_stale) if (prompt_cache.snap) |*s| {
+        prompt_cache.valid = false;
+        prompt_cache.valid = fillPromptCache(s);
+    };
+    return prompt_cache.matches(ids);
+}
 
 pub fn encodeWithBos(prompt: []const u8, ids: []u32) usize {
     var n: usize = 0;
@@ -111,32 +122,41 @@ pub fn initPromptCache(alloc: std.mem.Allocator) void {
         s.deinit(alloc);
         prompt_cache.snap = null;
     }
-
-    var sys_buf: [512]u8 = undefined;
-    const sys_text = std.fmt.bufPrint(&sys_buf, "<|im_start|>system\n{s}<|im_end|>\n", .{DEFAULT_SYSTEM_PROMPT}) catch return;
-
-    var ids: [128]u32 = undefined;
-    const n = encodeWithBos(sys_text, &ids);
-    if (n == 0 or n > 128) return;
-
     var snap = llm.SessionSnapshot.init(alloc, &sess, 128) catch return;
-    sess.reset();
-    for (ids[0..n], 0..) |tok, i| {
-        sess.forward(tok, i == n - 1) catch {
-            snap.deinit(alloc);
-            return;
-        };
-    }
-    sess.snapshot(&snap) catch {
+    if (!fillPromptCache(&snap)) {
         snap.deinit(alloc);
-        sess.reset();
         return;
-    };
-    @memcpy(prompt_cache.token_ids[0..n], ids[0..n]);
-    prompt_cache.token_count = n;
+    }
     prompt_cache.snap = snap;
     prompt_cache.valid = true;
+}
+
+/// Prefill the system-prompt prefix and copy the session into snap's existing buffers (no allocation).
+/// Sets token_ids/token_count; the caller sets valid. Leaves the session reset.
+fn fillPromptCache(snap: *llm.SessionSnapshot) bool {
+    prompt_cache_stale = false;
+    defer sess.reset();
+    var sys_buf: [512]u8 = undefined;
+    const sys_text = std.fmt.bufPrint(&sys_buf, "<|im_start|>system\n{s}<|im_end|>\n", .{DEFAULT_SYSTEM_PROMPT}) catch return false;
+
+    var ids: [128]u32 = undefined;
+    const full = encodeWithBos(sys_text, &ids);
+    if (full == 0 or full > 128) return false;
+    // Cache only the tokens shared with the client-system form "{default}\n{client}<|im_end|>" (http.zig chat
+    // template), so a client system prompt still hits. The tail differs because BPE merges "." with the next "\n".
+    var cli_buf: [512]u8 = undefined;
+    const cli_text = std.fmt.bufPrint(&cli_buf, "<|im_start|>system\n{s}\nYou<|im_end|>\n", .{DEFAULT_SYSTEM_PROMPT}) catch return false;
+    var cli_ids: [256]u32 = undefined;
+    const cli_n = encodeWithBos(cli_text, &cli_ids);
+    const n = std.mem.indexOfDiff(u32, ids[0..full], cli_ids[0..cli_n]) orelse full;
+    if (n == 0) return false;
+
     sess.reset();
+    for (ids[0..n], 0..) |tok, i| sess.forward(tok, i == n - 1) catch return false;
+    sess.snapshot(snap) catch return false;
+    @memcpy(prompt_cache.token_ids[0..n], ids[0..n]);
+    prompt_cache.token_count = n;
+    return true;
 }
 
 pub const ADAPTER_SLOT: u8 = 6;
@@ -145,8 +165,34 @@ pub fn isAutoloadableAdapter(hdr: *const storage.ModelSlotHeader) bool {
     return std.mem.eql(u8, hdr.getArch(), "lora") or std.mem.eql(u8, hdr.getArch(), "dora");
 }
 
+/// Reads ADAPTER_SLOT from `dev` and binds the adapter when the base model is ready.
+/// Returns true when an adapter was bound, false when skipped (not ready, empty slot,
+/// or non-adapter arch), or an error after unbinding any partial state.
+pub fn autoloadAdapterFromStorage(dev: *storage.BlockDevice) !bool {
+    if (!ready or !dev.present) return false;
+    const hdr = dev.readModelSlotHeader(ADAPTER_SLOT) orelse {
+        adapter_last_error = null;
+        return false;
+    };
+    if (!isAutoloadableAdapter(&hdr)) {
+        adapter_last_error = null;
+        return false;
+    }
+    adapter_last_error = null;
+    errdefer |err| {
+        adapter_last_error = @errorName(err);
+        adapterUnbind();
+    }
+    try adapterBegin(@intCast(hdr.model_bytes));
+    if (dev.readModelSlot(ADAPTER_SLOT, adapter_buf) == null) return error.DmaReadFailed;
+    try adapterCommit();
+    return true;
+}
+
 pub var adapter_buf: []u8 = &.{};
 pub var adapter_bound: bool = false;
+pub var adapter_last_error: ?[]const u8 = null;
+pub var log_fn: ?*const fn (msg: []const u8) void = null;
 /// Forward passes in progress. tier2Yield polls the network, so adapter endpoints must refuse while > 0.
 pub var forward_active: u32 = 0;
 /// Reese attractor pacer on the Tier-2 sampler. Off: the plain 1.15x repetition penalty (A/B switch).
@@ -188,6 +234,7 @@ pub var adapter_gen: u32 = 0;
 
 pub fn clearLoraBindings() void {
     adapter_gen +%= 1;
+    prompt_cache_stale = true;
     if (!ready) return;
     for (model.layers) |*l| {
         l.wq.lora = null;
@@ -397,6 +444,7 @@ pub fn adapterCommit() !void {
     adapter_name_len = clen;
     adapter_bytes = adapter_buf.len;
     status_msg = "ready";
+    prompt_cache_stale = true;
 }
 
 pub fn unload() void {
@@ -973,7 +1021,7 @@ pub fn generate(prompt: []const u8, max_new: usize, temperature: f32, seed: u64,
     };
 
     var start_idx: usize = 0;
-    last_cache_hit = prompt_cache.matches(ids[0..n]);
+    last_cache_hit = promptCacheMatches(ids[0..n]);
     if (last_cache_hit) {
         sess.restore(&prompt_cache.snap.?);
         start_idx = prompt_cache.token_count;
@@ -1323,7 +1371,7 @@ pub fn genStart(prompt: []const u8, max_new: usize, temperature: f32, seed: u64)
     if (reese.reese_initialized) reese.slot_mask = reese.global_reese.plasticity.maskFor(gen.ids[0..gen.n_prompt]);
 
     var start_idx: usize = 0;
-    if (prompt_cache.matches(gen.ids[0..gen.n_prompt])) {
+    if (promptCacheMatches(gen.ids[0..gen.n_prompt])) {
         sess.restore(&prompt_cache.snap.?);
         start_idx = prompt_cache.token_count;
     } else {
@@ -1510,7 +1558,7 @@ pub fn writeStatus(w: *std.Io.Writer) void {
             @intFromPtr(blob_slice.ptr),
             @intFromPtr(meta_buf.ptr),
         }) catch {};
-        w.print(",\"generating\":{},\"gen_tokens\":{d},\"text\":{f},\"pacer_on\":{},\"forward_active\":{d},\"adapter\":{{\"bound\":{},\"name\":\"{s}\",\"pairs\":{d},\"rank\":{d},\"bytes\":{d}}}}}", .{
+        w.print(",\"generating\":{},\"gen_tokens\":{d},\"text\":{f},\"pacer_on\":{},\"forward_active\":{d},\"adapter\":{{\"bound\":{},\"name\":\"{s}\",\"pairs\":{d},\"rank\":{d},\"bytes\":{d},\"last_error\":{f}}}}}", .{
             gen.active,
             gen.produced,
             std.json.fmt(gen_text[0..gen_text_len], .{}),
@@ -1521,10 +1569,11 @@ pub fn writeStatus(w: *std.Io.Writer) void {
             adapter_pairs,
             adapter_rank,
             adapter_bytes,
+            std.json.fmt(adapter_last_error, .{}),
         }) catch {};
         return;
     } else {
-        w.print("{{\"ready\":false,\"status\":\"{s}\",\"pacer_on\":{},\"forward_active\":{d},\"adapter\":{{\"bound\":{},\"name\":\"{s}\",\"pairs\":{d},\"rank\":{d},\"bytes\":{d}}}}}", .{
+        w.print("{{\"ready\":false,\"status\":\"{s}\",\"pacer_on\":{},\"forward_active\":{d},\"adapter\":{{\"bound\":{},\"name\":\"{s}\",\"pairs\":{d},\"rank\":{d},\"bytes\":{d},\"last_error\":{f}}}}}", .{
             status_msg,
             pacer_on,
             forward_active,
@@ -1533,6 +1582,7 @@ pub fn writeStatus(w: *std.Io.Writer) void {
             adapter_pairs,
             adapter_rank,
             adapter_bytes,
+            std.json.fmt(adapter_last_error, .{}),
         }) catch {};
     }
 }
@@ -1669,7 +1719,7 @@ fn prefillUser(user: []const u8, keep: [][DIM]f32, yield: *const fn () void) !us
     var ids: [2048]u32 = undefined;
     const n = encodeWithBos(text, &ids);
     var i: usize = 0;
-    if (prompt_cache.matches(ids[0..n])) {
+    if (promptCacheMatches(ids[0..n])) {
         sess.restore(&prompt_cache.snap.?);
         i = prompt_cache.token_count;
     } else sess.reset();
@@ -1931,4 +1981,42 @@ test "Prompt Lookahead: findLookaheadCandidates short history" {
     var cands: [2]u32 = undefined;
     const n = findLookaheadCandidates(&hist, &cands);
     try std.testing.expectEqual(@as(usize, 0), n);
+}
+
+test "Tier2: autoloadAdapterFromStorage checks ready, slot arch, and cleans up on bad payload" {
+    var mock = storage.MockMemory.init();
+    var dev = storage.BlockDevice{
+        .present = true,
+        .owned = true,
+        .mock_memory = &mock,
+    };
+    const prev_ready = ready;
+    defer ready = prev_ready;
+    defer adapterUnbind();
+
+    // Base model not ready -> skipped
+    ready = false;
+    try std.testing.expectEqual(false, try autoloadAdapterFromStorage(&dev));
+
+    // Ready, empty slot -> skipped
+    ready = true;
+    try std.testing.expectEqual(false, try autoloadAdapterFromStorage(&dev));
+
+    // Non-adapter arch in ADAPTER_SLOT -> skipped
+    const dummy = [_]u8{0} ** ksf.SECTOR_SIZE;
+    try std.testing.expect(dev.writeModelSlot(ADAPTER_SLOT, "base.ksf", "tactical", "lfm2moe", "q4_k", &dummy));
+    try std.testing.expectEqual(false, try autoloadAdapterFromStorage(&dev));
+
+    // Autoloadable "lora" header with invalid payload -> error, state unbound, and last_error recorded
+    try std.testing.expect(dev.writeModelSlot(ADAPTER_SLOT, "bad.lora", "adapter", "lora", "f16", &dummy));
+    try std.testing.expectError(error.BadMagic, autoloadAdapterFromStorage(&dev));
+    try std.testing.expectEqual(false, adapter_bound);
+    try std.testing.expectEqual(@as(usize, 0), adapter_buf.len);
+    try std.testing.expectEqualStrings("BadMagic", adapter_last_error.?);
+    var sbuf: [512]u8 = undefined;
+    var sw: std.Io.Writer = .fixed(&sbuf);
+    ready = false;
+    writeStatus(&sw);
+    try std.testing.expect(std.mem.indexOf(u8, sw.buffered(), "\"last_error\":\"BadMagic\"") != null);
+    adapter_last_error = null;
 }

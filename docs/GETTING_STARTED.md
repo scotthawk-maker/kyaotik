@@ -34,15 +34,15 @@ The result is `zig-out/bin/BOOTX64.efi`, a single file of about 5.3 MB.
 3. Optional: copy a chat model to `EFI/KYAOTIK/tier2.gguf` (see step 5).
 4. Boot the PC from the stick (use the firmware's boot menu).
 
-`python tools/kaos_mkimg.py` can also write a ready-made FAT32 disk image (`kaos.img`, boot file only) for tools
-such as Rufus or `dd`. `zig build image -- --ksf <model.ksf>` builds a `kaos.img` that also carries a KSF chat model
+`python tools/kyaotik_mkimg.py` can also write a ready-made FAT32 disk image (`kyaotik.img`, boot file only) for tools
+such as Rufus or `dd`. `zig build image -- --ksf <model.ksf>` builds a `kyaotik.img` that also carries a KSF chat model
 (up to 1 GiB) in model slot 1.
 
 **Install to the internal disk.** After a USB boot, Kyaotik can copy itself to an internal NVMe disk, so the
-PC boots without the stick. Run `python tools/kaos_setup.py` and answer yes to the install step, or call
+PC boots without the stick. Run `python tools/kyaotik_setup.py` and answer yes to the install step, or call
 `POST /api/storage/install` with `{"source":"boot"}`. It writes only the MBR (LBA 0) and an EFI partition at
 LBA 36864–131071, and adds a firmware boot entry. A disk Kyaotik already formatted keeps its
-KaOS-BFS data. A blank disk is formatted, and a disk with other data is wiped only if you confirm. It refuses the disk it booted from,
+Kyaotik BFS data. A blank disk is formatted, and a disk with other data is wiped only if you confirm. It refuses the disk it booted from,
 removable disks, and boots over PXE. Then remove the stick and reboot.
 
 ### Over the network (PXE)
@@ -60,25 +60,25 @@ Kyaotik is built for a **trusted home LAN**. A new node boots **open**: any mach
 without a token (`GET /status` shows `"security_posture": "open_unpaired"`). There is no TLS, so never expose
 port 8080 to the internet.
 
-To require a token, enroll one with the MCP tool `kaos_auth_enroll`. The token is shown **once**; store it
+To require a token, enroll one with the MCP tool `kyaotik_auth_enroll`. The token is shown **once**; store it
 safely (the node keeps only its SHA-256 hash). From then on, send it on every mutating request as
 `Authorization: Bearer <token>`, and `/status` reports `locked_token_required`.
 
 Want a node that boots locked instead? Build with `-Dopen-core=false`. The node prints a 6-digit PIN and a
-`/P/<pin>` URL as text on the boot console (no QR code). Open that URL or call `kaos_auth_pair` `verify_pin`.
-Without a screen, call `kaos_auth_pair` `initiate`, then unplug the Ethernet cable for ~3 s within 60 s (any NIC).
-Then call `kaos_auth_enroll`. This path was checked once on real hardware.
+`/P/<pin>` URL as text on the boot console (no QR code). Open that URL or call `kyaotik_auth_pair` `verify_pin`.
+Without a screen, call `kyaotik_auth_pair` `initiate`, then unplug the Ethernet cable for ~3 s within 60 s (any NIC).
+Then call `kyaotik_auth_enroll`. This path was checked once on real hardware.
 
 By default the node answers only local and private (RFC 1918) addresses and tarpits obvious probes. The stricter
-firewall modes (`kaos_firewall_configure`: `stealth` / `lockdown`) are off until you turn them on.
+firewall modes (`kyaotik_firewall_configure`: `stealth` / `lockdown`) are off until you turn them on.
 
-## 4b. Give Kyaotik a disk (KaOS-BFS, optional but recommended)
+## 4b. Give Kyaotik a disk (Kyaotik BFS, optional but recommended)
 
-Kyaotik's filesystem, KaOS-BFS, is modelled on the BeOS file system: files carry typed attributes you can query,
+Kyaotik's filesystem, Kyaotik BFS, is modelled on the BeOS file system: files carry typed attributes you can query,
 and smart folders list query results. It runs in RAM and keeps a journal on disk, but **only on a disk that
 Kyaotik owns**. Without one, all of this is lost at every reboot:
 
-- files and attributes you write (`kaos_write_file`), smart folders, notes, agent state;
+- files and attributes you write (`kyaotik_write_file`), smart folders, notes, agent state;
 - an enrolled token (the node boots open again);
 - models staged into NVMe slots (step 5, path B).
 
@@ -88,8 +88,8 @@ want to keep.
 **Easiest: the setup script.** From the repository, on any PC on the same network (Python 3.8+, no packages):
 
 ```sh
-python tools/kaos_setup.py              # finds kaos.local; or: python tools/kaos_setup.py <node-ip>
-python tools/kaos_setup.py --check      # look only, change nothing
+python tools/kyaotik_setup.py              # finds kyaotik.local; or: python tools/kyaotik_setup.py <node-ip>
+python tools/kyaotik_setup.py --check      # look only, change nothing
 ```
 
 It shows which disk Kyaotik picked, asks you to type that disk's size before it formats anything, asks again
@@ -111,7 +111,7 @@ to stage a chat model. The manual steps below do the same by hand.
    ```sh
    # A blank disk (no partition table):
    curl -X POST http://<node-ip>:8080/mcp -H 'Content-Type: application/json' \
-     -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"kaos_storage_format","arguments":{}}}'
+     -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"kyaotik_storage_format","arguments":{}}}'
    ```
 
    A disk with a GPT or MBR partition table (it held Windows, Linux, anything) is refused with
@@ -124,14 +124,14 @@ to stage a chat model. The manual steps below do the same by hand.
    it is copied into NVMe slot 0 / slot 1 at the same time.
 
 3. **Check that it sticks.** Reboot the node. The boot console shows
-   `[BFS] Valid KaOS-BFS Superblock detected on physical SSD`. Then write a file, reboot again and read it back:
+   `[BFS] Valid Kyaotik BFS Superblock detected on physical SSD`. Then write a file, reboot again and read it back:
 
    ```sh
    curl -X POST http://<node-ip>:8080/mcp -H 'Content-Type: application/json' \
-     -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kaos_write_file","arguments":{"path":"/kos/notes/hello.txt","content":"hi"}}}'
+     -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"kyaotik_write_file","arguments":{"path":"/kos/notes/hello.txt","content":"hi"}}}'
    # after the reboot:
    curl -X POST http://<node-ip>:8080/mcp -H 'Content-Type: application/json' \
-     -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kaos_read_file","arguments":{"path":"/kos/notes/hello.txt"}}}'
+     -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kyaotik_read_file","arguments":{"path":"/kos/notes/hello.txt"}}}'
    ```
 
 What the disk holds: one superblock at LBA 1, the filesystem journal at LBA 20480..36863 (8 MiB) and the model
@@ -144,7 +144,7 @@ returns `JOURNAL_FULL` instead of success. Details: [ARCHITECTURE.md §10](ARCHI
 
 ## 5. Add a chat model
 
-At boot the chat lane (Tier-2) tries NVMe model slots 3, 7 and 1 (on a KaOS-owned disk), then
+At boot the chat lane (Tier-2) tries NVMe model slots 3, 7 and 1 (on a Kyaotik-owned disk), then
 `\EFI\KYAOTIK\tier2.gguf` on any FAT32 or exFAT volume. It accepts a GGUF or a KSF file: it checks the file's
 magic bytes, not its name.
 
@@ -173,7 +173,7 @@ Q2_K, Q4_K, Q5_K, Q6_K and NVFP4 tensors (Q4_K_M, Q6_K and Q8_0 GGUFs are fine; 
    The node reads the whole file into RAM at every boot. A model in NVMe slot 3, 7 or 1 wins over the boot drive.
 
    **B. NVMe slot over HTTP (persistent).** This needs a disk that Kyaotik owns: do
-   [step 4b](#4b-give-kyaotik-a-disk-kaos-bfs-optional-but-recommended) first (it erases the disk).
+   [step 4b](#4b-give-kyaotik-a-disk-kyaotik-bfs-optional-but-recommended) first (it erases the disk).
 
    Serve the `.ksf` over plain HTTP (no HTTPS) from a PC on the node's /24 subnet (or one it can reach through
    its gateway), then stage and load it. Slots 2-7 hold 32 GiB each, slots 0-1 hold 1 GiB.
@@ -205,7 +205,7 @@ The list shows only models that can answer right now (for example `reese`, the T
 ## 6. Chat
 
 Kyaotik speaks the OpenAI Chat Completions API, so most clients work if you point them at
-`http://<node-ip>:8080/v1` (or `http://kaos.local:8080/v1`; the node announces itself over mDNS). Give them your
+`http://<node-ip>:8080/v1` (or `http://kyaotik.local:8080/v1`; the node announces itself over mDNS). Give them your
 token as the API key only if you enrolled one. For a quick test in a browser, open `http://<node-ip>:8080/chat`.
 Tools written for LM Studio's REST API (`/api/v1/...`) and older LM Studio or Ollama clients work too; see
 [RELEASE.md](RELEASE.md#use-it-from-lm-studio-style-and-openai-style-clients).

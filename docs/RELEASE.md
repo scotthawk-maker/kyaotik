@@ -5,6 +5,18 @@ It boots open (no token needed) until you enroll one, answers only local and pri
 firewall modes off, and every part
 of the build is yours to change.
 
+## v0.1.1 (2026-12-20)
+
+Changes after `v0.1` (`ca4d2b5`):
+
+- **kexec handover fix (`098d5aa`).** The parent kernel now stops its APs and frees model pages before `StartImage`, keeping full pool workers and decode speed across handovers. A live kexec update from `v0.1` is still slow (~6 tok/s, ~7 GB less free memory); do **one cold boot** into `v0.1.1` to restore full speed.
+- **KSF version 2 (`5a05e86`) and merge overflow pool (`5a59bbf`).** BPE merges longer than 24 bytes are now stored in the token overflow pool and read via `MergeDesc.fullText`, preventing truncation of long merges.
+- **BPE pre-tokenizer fix (`e238de8`).** `bpe.zig` now classifies non-ASCII code points by Unicode class (Unicode 16.0). On 27 mixed-script test lines, the node (kernel `e238de8`) gave 429 tokens with the KSF v1 Reese file and 408 with the KSF v2 file, which matches the reference tokenizer exactly. The full merges in KSF v2 and this fix together give the match.
+- **LoRA adapter re-bind on hot-load (`4799d11`).** Moving slot-6 adapter autoload into `tier2.autoloadAdapterFromStorage` ensures both boot and Tier-2 hot-loads (`loadNvmeSlot`) re-bind the adapter automatically.
+- **KSF bounds-check overflow fix (`9ccad31`).** `ksf.verify` now rejects a tensor or plastic-membrane extent whose end overflows 64 bits. Before, a crafted KSF header could wrap the sum in release builds and pass the bounds check. A new fuzz test found it (20,000 mutated KSF images, plus 50,000 mutated HTTP request heads and `udp_stage` bodies).
+- **Prompt cache fixes (`2434f34`, `ede853c`).** The saved system-prompt state now also matches when a client sends its own system prompt, so agent requests skip about 90 prompt tokens: 26 tok/s end to end instead of 15 on a short request. The cache now refills after an adapter binds or unbinds. Before, it held state computed without the adapter, so a cache hit could change greedy output. A cache hit now gives the same output as a full prefill.
+- **Breaking change:** kernels built before `5a05e86` (including `v0.1`) refuse KSF version 2 files. Upgrade the kernel before staging KSF v2 models.
+
 ## How we build a release
 
 1. **Freeze the source.** Development happens on a private branch. A public export copies it, removes our
@@ -26,7 +38,7 @@ Everything below is a `zig build uefi` flag. Defaults are what we ship.
 | Flag | Default | What it does |
 |---|---|---|
 | `-Doptimize=ReleaseSmall` | — | Size-optimized image; always pass it for real hardware |
-| `-Dopen-core` | `true` | Boot open on the LAN until a token is enrolled. `false` = boot locked (the boot console prints the PIN as text, no QR: pair with it or the `kaos_auth_pair` cable pulse, then enroll a token) |
+| `-Dopen-core` | `true` | Boot open on the LAN until a token is enrolled. `false` = boot locked (the boot console prints the PIN as text, no QR: pair with it or the `kyaotik_auth_pair` cable pulse, then enroll a token) |
 | `-Dprofile` | `full` | `core` = thin tool surface (adds the Wasm engine) |
 | `-Dtier2` | `true` | Chat lane (`tier2.gguf`) |
 | `-Dlaya` | `true` | Small decision model lane |
@@ -48,17 +60,20 @@ are built with it unset. Outbound HTTPS (web fetch and research) does not verify
   about 5 s, but 802.3x flow control can come back on until the next boot. If your network drops out for longer or
   stalls under load, build with `-Dnet-native-first=false` (firmware network driver: slower model downloads,
   otherwise the same) and report your board and switch. A full RTL8125 init rework is planned for the next update.
-- **Open by default.** Anyone on your LAN can use a new node until you enroll a token (`kaos_auth_enroll`). Enroll
+- **Open by default.** Anyone on your LAN can use a new node until you enroll a token (`kyaotik_auth_enroll`). Enroll
   one right after first boot. Never expose port 8080 to the internet.
 - **Locked builds** (`-Dopen-core=false`) show the pairing PIN as text on the boot console, not as a QR code; this
   path was checked once on the Minisforum (2026-12-09).
-- **Live update by kexec is slow.** After a kexec handover, decode can drop to ~6 tok/s or the chat model may
-  not load. A cold boot is fast (~29 tok/s). Reboot instead of kexec until a fix lands.
+- **Live update by kexec from v0.1 is slow.** A v0.1 kernel keeps its CPU cores and model memory after a kexec
+  handover, so the new kernel runs on one core (~6 tok/s) with ~7 GB less free memory. v0.1.1 fixes this: it
+  releases both before the handover. Upgrade from v0.1 with **one cold boot**, not kexec. After that, kexec from
+  v0.1.1 or later keeps full speed (~29 tok/s). If the cores stay held, the boot console prints `[AP-POOL] WARNING`
+  and `/health` shows `"pool":{"workers":0,"started":false}`.
 - **Persistence needs a disk formatted for Kyaotik** (Getting Started step 4b); otherwise files and tokens are lost
   at reboot.
 
 The image needs an x86-64-v3 CPU (AVX2/FMA/BMI2). It is developed on AMD Zen 4; Intel development is next.
-`zig build image -- --ksf <model.ksf>` packs the image and a KSF chat model (up to 1 GiB) into one bootable `kaos.img`.
+`zig build image -- --ksf <model.ksf>` packs the image and a KSF chat model (up to 1 GiB) into one bootable `kyaotik.img`.
 
 ## Highlights
 
@@ -90,7 +105,7 @@ What we have actually run on Kyaotik, as of 2026-12-03. Hardware: a Minisforum B
 | **LFM3-1.7B** | Q4_K_M (1.1 GB) | Swapped into the chat lane in 3.7 s; coherent answers at ~38 tok/s on the CPU. |
 | **Qwen3-Embedding-0.6B** | Q8_0 | `/v1/embeddings`: loads in 0.8 s, 1024-dim vectors in 100-160 ms; a paraphrase scores 0.82 cosine vs 0.30 for an unrelated sentence. |
 | **Whisper large-v3-turbo** (`-Dasr=true`) | Q8_0 | `/v1/audio/transcriptions` (raw 16 kHz mono WAV body): word-perfect transcript with timestamps, 6.5 s for 5.7 s of speech. |
-| **TimesFM 2.5** (`-Dtimesfm=true`) | Q8_0 | `kaos_forecast`: 24-step forecast of a trend + daily cycle with mean error 0.21 (last-value baseline 6.4), ~1 s per call. |
+| **TimesFM 2.5** (`-Dtimesfm=true`) | Q8_0 | `kyaotik_forecast`: 24-step forecast of a trend + daily cycle with mean error 0.21 (last-value baseline 6.4), ~1 s per call. |
 | **Qwen2.5-0.5B-Instruct** | Q8_0 | Runs in QEMU: boots to `/health` in ~12 s without KVM; chat needs KVM to be usable. |
 
 The Sovereign lane is the large-model engine that runs DiffusionGemma above (and LLaDA); its original Qwen 27B
@@ -140,7 +155,7 @@ Check a node with `python -I tools/lmstudio_check.py <node-ip>`.
 ## Security in one paragraph
 
 Kyaotik trusts your LAN. There is no TLS, so never expose port 8080 to the internet. Enroll a token with
-`kaos_auth_enroll` if other people share your network; turn on the firewall with `kaos_firewall_configure`
+`kyaotik_auth_enroll` if other people share your network; turn on the firewall with `kyaotik_firewall_configure`
 if you want it. `GET /status` always tells you which mode the node is in (`open_unpaired` or
 `locked_token_required`). Once a token is enrolled, `/api/session`, `/api/bench/sat` and `/api/nv/*` need it too.
 Every route refuses cross-site browser form posts (`415`) and requests with a foreign `Host` header (`421`).

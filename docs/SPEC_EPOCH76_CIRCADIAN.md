@@ -2,7 +2,7 @@
 
 **Author:** Claude (Principal) · **Implementer:** Antigravity · **Date:** 2026-10-02
 **Normative reference model:** [`tools/circadian_ref.py`](../tools/circadian_ref.py). It is integer-exact and deterministic; one `step()` equals one 1 Hz kernel tick. All 13 scenarios pass (`python tools/circadian_ref.py` → exit 0). Where this document and the model disagree, the model wins; report the discrepancy.
-**Baseline it replaces:** `CircadianDreamEngine.samplePps` / `evaluateCircadianRhythm` (`organic.zig`), the gate in the `mkaos_dream_cycle` handler (`http.zig:3442–3447`), and the dead `dream_pending` trigger (`http.zig:7478`).
+**Baseline it replaces:** `CircadianDreamEngine.samplePps` / `evaluateCircadianRhythm` (`organic.zig`), the gate in the `kyaotik_dream_cycle` handler (`http.zig:3442–3447`), and the dead `dream_pending` trigger (`http.zig:7478`).
 
 ---
 
@@ -17,7 +17,7 @@
 
 | # | Defect | Evidence |
 |---|---|---|
-| E1 | **The observer is the load.** State is computed only when someone calls `mkaos_dream_cycle`, from packets counted *between calls*. ~10 packets per MCP round-trip means a monitoring client that calls twice in quick succession vetoes its own dream. | Epoch 74 soak: REM, REM, then WAKING on the 3rd back-to-back call at a constant 88 °C |
+| E1 | **The observer is the load.** State is computed only when someone calls `kyaotik_dream_cycle`, from packets counted *between calls*. ~10 packets per MCP round-trip means a monitoring client that calls twice in quick succession vetoes its own dream. | Epoch 74 soak: REM, REM, then WAKING on the 3rd back-to-back call at a constant 88 °C |
 | E2 | **The CPU class is inferred from the current temperature.** `if (cpu_temp >= 70) 92 else 50`: a hot Intel box gets Zen 4 limits, and a cold Zen 4 box gets Intel limits. | `organic.zig` `evaluateCircadianRhythm` |
 | E3 | **The TSC frequency is hard-coded at 2.5 GHz** in `samplePps`, although `cpuid.tscHz()` is calibrated at boot against UEFI `Stall()`. Rates are wrong on every other CPU (OptiPlex). | `organic.zig` `samplePps` |
 | E4 | **Management traffic counts as activity.** `packets_inspected` increments for every ingress IPv4 packet at the line-rate check (`http.zig:7051`, `:7266`), including the operator's own MCP traffic. | §0 E1 |
@@ -27,14 +27,14 @@
 
 ## 1. Architecture: the state is a signal, not a query
 
-Circadian state becomes a continuously sampled signal, advanced by a **time-based 1 Hz tick** in the kernel main loop. `mkaos_dream_cycle` **reads** the current state; it no longer computes it. This removes E1 by construction, not just by filtering.
+Circadian state becomes a continuously sampled signal, advanced by a **time-based 1 Hz tick** in the kernel main loop. `kyaotik_dream_cycle` **reads** the current state; it no longer computes it. This removes E1 by construction, not just by filtering.
 
 ```
 main loop (both NIC loops, uefi_boot.zig ~491 / ~873)
   └─ every ~1 s of TSC time:  global_circadian.tick(now_tsc)
         ├─ sample: thermal (pollThermal), firewall class counters, work counter
         └─ step(Sample) -> State        ← pure, deterministic, unit-tested (Module 40)
-mkaos_dream_cycle:  state = global_circadian.state   (force:true still overrides)
+kyaotik_dream_cycle:  state = global_circadian.state   (force:true still overrides)
 ```
 
 - **Tick cadence** comes from `cpuid.tscHz()` (E3): tick when `now − last ≥ tscHz`. `dt_ms = (now − last) · 1000 / tscHz`. If `tscHz() == 0`, tick on every main-loop pass that satisfies the existing `pulse_tick % 5_000_000` gate and assume `dt_ms = 1000`.
@@ -158,7 +158,7 @@ At both line-rate ingress sites (`http.zig:7051` and `:7266`, after the SPA hand
 | Site | Units |
 |---|---|
 | LLM service tick (`llm_service.global.tick()` in the RX loop) | Return TSC cycles spent when it did a unit of loading or inference; convert to ms via `tscHz` |
-| Long-running MCP handlers (mining, `kaos_llm_generate`, `kaos_vram_*`, `mkaos_tensor_*`, `kaos_web_fetch`) | Measure the handler's TSC delta; call `noteWork` if > 1 ms |
+| Long-running MCP handlers (mining, `kyaotik_llm_generate`, `kyaotik_vram_*`, `kyaotik_tensor_*`, `kyaotik_web_fetch`) | Measure the handler's TSC delta; call `noteWork` if > 1 ms |
 | Subagent execution, AP dispatch | TSC delta per scheduled unit |
 
 Dream consolidation itself does **not** count (~30 µs, and it would make sleep self-defeating).
@@ -166,13 +166,13 @@ Dream consolidation itself does **not** count (~30 µs, and it would make sleep 
 ## 5. Integration and cleanup
 
 1. `global_circadian: CircadianEngine` lives in `organic.zig` (or a new `circadian.zig`). `CircadianDreamEngine.state` becomes a read of it.
-2. `mkaos_dream_cycle`: drop the inline `pollThermal`/`samplePps`/`evaluateCircadianRhythm`. Dream iff `force ∨ state ∈ {REM, DROWSY}`.
+2. `kyaotik_dream_cycle`: drop the inline `pollThermal`/`samplePps`/`evaluateCircadianRhythm`. Dream iff `force ∨ state ∈ {REM, DROWSY}`.
    - If the engine is still calibrating, the response is `"status":"calibrating"`, with no dream unless forced.
    - The **deferral message names the dominant channel**, e.g. `"deferred: activity p_a=203 (41 pkt/s)"`.
 3. **Delete** `samplePps`, `evaluateCircadianRhythm`, `last_pps_cycles`, `last_packets_inspected`, `cached_pps`, `loom.dream_pending` and the `http.zig:7478` branch (E7). Migrate Module 26's circadian asserts (`tests.zig:13486–13495`) to `step()` equivalents.
 4. **Observability:**
-   - The dream response, and a new `circadian` object in `mkaos_synaptic_status`, carry `{state, p, p_t, p_a, p_w, temp_c, ts_c, t0_c, crit, quiet_s, calibrated}`. Temperatures are reported to 0.01 °C.
-   - `kaos_firewall_status` adds `mgmt_pkts`, `activity_pkts`, `ambient_pkts`, `mgmt_leases`.
+   - The dream response, and a new `circadian` object in `kyaotik_synaptic_status`, carry `{state, p, p_t, p_a, p_w, temp_c, ts_c, t0_c, crit, quiet_s, calibrated}`. Temperatures are reported to 0.01 °C.
+   - `kyaotik_firewall_status` adds `mgmt_pkts`, `activity_pkts`, `ambient_pkts`, `mgmt_leases`.
 
 ## 6. Test matrix: Module 40 (`src/tests.zig`)
 
@@ -212,9 +212,9 @@ The cost budget for `step()` is < 500 cycles (min of 8, Release only). It is O(1
 Run on the Minisforum through the MCP bridge (management traffic):
 
 1. After boot: `calibrated = true` within 10 s; `t0_c` within 88 ± 1.5.
-2. **Observer effect gone:** 20 back-to-back `mkaos_dream_cycle force:false` calls all dream in REM (Epoch 74/75: WAKING from the 3rd call). `mgmt_pkts` grows and `activity_pkts` stays flat.
-3. **Real activity still wakes:** `kaos_web_fetch` of a large page (reply packets classify as activity) → p_a rises; state reaches DROWSY or WAKING during the transfer, then returns to REM within 30 s.
-4. **Work channel:** `mkaos_tensor_bench` / `kaos_mine` for ≥ 10 s → p_w > 0, not REM during the run; `t0_c` unchanged afterwards (±0.25).
+2. **Observer effect gone:** 20 back-to-back `kyaotik_dream_cycle force:false` calls all dream in REM (Epoch 74/75: WAKING from the 3rd call). `mgmt_pkts` grows and `activity_pkts` stays flat.
+3. **Real activity still wakes:** `kyaotik_web_fetch` of a large page (reply packets classify as activity) → p_a rises; state reaches DROWSY or WAKING during the transfer, then returns to REM within 30 s.
+4. **Work channel:** `kyaotik_tensor_bench` / `kyaotik_mine` for ≥ 10 s → p_w > 0, not REM during the run; `t0_c` unchanged afterwards (±0.25).
 5. No chatter: over 30 min idle, ≤ 2 transitions.
 6. Every Epoch 75 invariant still holds: `invariant_violations == 0`, BFS parity, dream latency ~32 µs at full pool.
 7. Overnight soak (`tools/soak_driver.py`, 5-min non-forced cadence): ≥ 95 % of cycles in REM/DROWSY while idle, plus a live trace of `t0_c` drift across the night.
@@ -223,4 +223,4 @@ Boundary rules are unchanged: no storage format, no autonomous reboot or reflash
 
 ## 8. Out of scope
 
-76b comptime tool registry (which will make `mkaos_circadian_status` a one-line registration); Ring-0 workload decoupling (Epoch 77); the BFS event journal; DEEP_C_STATE (the enum value stays, unused); per-core thermal; fan-curve coupling.
+76b comptime tool registry (which will make `kyaotik_circadian_status` a one-line registration); Ring-0 workload decoupling (Epoch 77); the BFS event journal; DEEP_C_STATE (the enum value stays, unused); per-core thermal; fan-curve coupling.

@@ -2169,6 +2169,43 @@ fn writeAttrsJson(writer: anytype, inode: *const bfs_types.Inode) !void {
 
 /// Writes the published tools, comma-separated: full entries for tools/list, names only for
 /// the GET /mcp manifest, so both always agree.
+/// Registry names keep their `kaos_` / `mkaos_` prefix; the public surface is `kyaotik_<suffix>`.
+fn toolSuffix(name: []const u8) ?[]const u8 {
+    if (std.mem.startsWith(u8, name, "kaos_")) return name["kaos_".len..];
+    if (std.mem.startsWith(u8, name, "mkaos_")) return name["mkaos_".len..];
+    return null;
+}
+
+/// `kyaotik_x` -> its registry name (`kaos_x` or `mkaos_x`). Any other name, including the old
+/// `kaos_*` / `mkaos_*` spellings, is returned unchanged, so old callers keep working.
+pub fn canonicalToolName(name: []const u8) []const u8 {
+    if (!std.mem.startsWith(u8, name, "kyaotik_")) return name;
+    const want = name["kyaotik_".len..];
+    for (MCP_TOOLS_ALL) |t| if (toolSuffix(t.name)) |suffix| {
+        if (std.mem.eql(u8, suffix, want)) return t.name;
+    };
+    return name;
+}
+
+/// Writes `text` with every `kaos_` / `mkaos_` tool prefix spelled `kyaotik_`.
+pub fn writePublicNames(writer: anytype, text: []const u8) !void {
+    var i: usize = 0;
+    var start: usize = 0;
+    while (i < text.len) {
+        const boundary = i == 0 or !(std.ascii.isAlphanumeric(text[i - 1]) or text[i - 1] == '_');
+        const plen: usize = if (!boundary) 0 else if (std.mem.startsWith(u8, text[i..], "kaos_")) 5 else if (std.mem.startsWith(u8, text[i..], "mkaos_")) 6 else 0;
+        if (plen == 0) {
+            i += 1;
+            continue;
+        }
+        try writer.writeAll(text[start..i]);
+        try writer.writeAll("kyaotik_");
+        i += plen;
+        start = i;
+    }
+    try writer.writeAll(text[start..]);
+}
+
 fn writeToolEntries(writer: anytype, comptime full: bool) !void {
     var first = true;
     for (MCP_TOOLS) |t| {
@@ -2176,10 +2213,10 @@ fn writeToolEntries(writer: anytype, comptime full: bool) !void {
         if (!first) try writer.writeAll(",\n");
         first = false;
         try writer.writeAll(if (full) "{\"name\":\"" else "    {\"name\":\"");
-        try writer.writeAll(t.name);
+        try writePublicNames(writer, t.name);
         if (full) {
             try writer.writeAll("\",\"description\":\"");
-            try writer.writeAll(t.desc);
+            try writePublicNames(writer, t.desc);
             try writer.writeAll("\",\"inputSchema\":");
             try writer.writeAll(t.schema);
             try writer.writeAll("}");
@@ -2643,7 +2680,7 @@ fn handleReeseChat(res_buf: []u8, body: []const u8, in_inference: *bool) !usize 
     return formatHttpResponse(200, "OK", "application/json", w.buffered(), res_buf);
 }
 
-/// kaos.local responder, created on the first packet-loop tick after DHCP (http.zig owns the wire).
+/// kyaotik.local responder, created on the first packet-loop tick after DHCP (http.zig owns the wire).
 pub var mdns_responder: ?mdns_mod.Responder = null;
 
 /// Multicasts an mDNS payload to 224.0.0.251:5353 with IP TTL 255 (RFC 6762 §11).
@@ -3236,6 +3273,27 @@ pub const HttpServer = struct {
         return global_kernel_staging[0..global_staged_kernel_len];
     }
 
+    fn releaseModelPages(bs: *std.os.uefi.tables.BootServices) void {
+        const freeBuf = struct {
+            fn f(b: *std.os.uefi.tables.BootServices, buf: *[]u8) void {
+                if (buf.len == 0) return;
+                const p: [*]align(4096) std.os.uefi.Page = @ptrCast(@alignCast(buf.ptr));
+                b.freePages(p[0 .. (buf.len + 4095) / 4096]) catch {};
+                buf.* = &.{};
+            }
+        }.f;
+        if (build_options.tier2) {
+            tier2_mod.unload();
+            freeBuf(bs, &tier2_mod.weight_buf);
+            freeBuf(bs, &tier2_mod.meta_buf);
+        }
+        if (build_options.laya) {
+            laya_mod.unload();
+            freeBuf(bs, &laya_mod.weight_buf);
+            freeBuf(bs, &laya_mod.meta_buf);
+        }
+    }
+
     pub fn triggerKernelHandover(self: *HttpServer) void {
         const staged_slice = global_kernel_staging[0..global_staged_kernel_len];
         if (!validatePeHeader(staged_slice)) return;
@@ -3265,6 +3323,9 @@ pub const HttpServer = struct {
         if (builtin.os.tag == .uefi) {
             if (std.os.uefi.system_table.boot_services) |bs| {
                 if (bs.loadImage(false, std.os.uefi.handle, .{ .buffer = staged_slice })) |new_handle| {
+                    // The new kernel runs as a child image: free the APs and model pages it needs.
+                    _ = ap_pool.stop(2000);
+                    releaseModelPages(bs);
                     _ = bs.startImage(new_handle) catch {};
                 } else |_| {}
             }
@@ -4038,6 +4099,12 @@ pub const HttpServer = struct {
                 return error.ModelInitFailed;
             }
             tier2_mod.active_slot = slot;
+            if (tier2_mod.autoloadAdapterFromStorage(sdev)) |_| {} else |err| {
+                var msg_buf: [96]u8 = undefined;
+                if (std.fmt.bufPrint(&msg_buf, "[TIER2] adapter rebind failed: {s}", .{@errorName(err)})) |msg| {
+                    if (tier2_mod.log_fn) |lf| lf(msg);
+                } else |_| {}
+            }
             tier2_mod.last_load_ms = cpuid.CpuFeatures.getMonotonicMs() -| t0;
             return tier2_mod.last_load_ms;
         } else if (std.mem.eql(u8, hdr.getRole(), "embed")) {
@@ -4436,7 +4503,7 @@ pub const HttpServer = struct {
                 const now_ms = cpuid.CpuFeatures.getMonotonicMs();
 
                 const params_raw = extractJsonField(req.body, "params") orelse req.body;
-                const raw_tool_name = extractJsonField(params_raw, "name") orelse "";
+                const raw_tool_name = canonicalToolName(extractJsonField(params_raw, "name") orelse "");
                 const args_raw = extractJsonField(params_raw, "arguments") orelse params_raw;
 
                 // kaos_read_file on a live /kos/sys file runs its backing status tool (through the same
@@ -11641,7 +11708,8 @@ pub const HttpServer = struct {
             const net_stats = ap_pool.getNetStats();
             const net_active = ap_pool.isNetCoreActive();
             const vitals = cpuid.readSiliconVitals();
-            try writer.print("{{\"status\":\"ok\",\"target\":\"{s}\",\"speculative\":{{\"available\":{},\"accepted\":{d},\"total\":{d},\"rate\":{d:.3}}},\"sovereign\":{s},\"tier2\":{s},\"instella\":{s},\"kayla\":{s},\"net_core\":{{\"active\":{},\"rx_packets\":{d},\"rx_bytes\":{d},\"dropped\":{d},\"l3_cache_sweeps\":{d},\"client_packets\":{d},\"client_port\":{d},\"last_fetch\":[{d},{d}]}}", .{
+            try writer.print("{{\"status\":\"ok\",\"build\":\"{s}\",\"target\":\"{s}\",\"speculative\":{{\"available\":{},\"accepted\":{d},\"total\":{d},\"rate\":{d:.3}}},\"sovereign\":{s},\"tier2\":{s},\"instella\":{s},\"kayla\":{s},\"net_core\":{{\"active\":{},\"rx_packets\":{d},\"rx_bytes\":{d},\"dropped\":{d},\"l3_cache_sweeps\":{d},\"client_packets\":{d},\"client_port\":{d},\"last_fetch\":[{d},{d}]}}", .{
+                build_options.build,
                 target_name,
                 speculative_mod.isAvailable(),
                 speculative_mod.draft_accepted,
@@ -12106,7 +12174,7 @@ pub const HttpServer = struct {
                 self.agent_paired_epoch = self.engine.active_state.epoch_height;
                 self.last_auth_activity_ms = cpuid.CpuFeatures.getMonotonicMs();
                 try writer.print(
-                    \\{{"status":"paired","agent":"authorized","node":"kaos-node","epoch":{d},"pairing_token":"{s}"}}
+                    \\{{"status":"paired","agent":"authorized","node":"kyaotik-node","epoch":{d},"pairing_token":"{s}"}}
                 , .{ self.agent_paired_epoch, self.getAgentPairingKey() });
                 return formatHttpResponse(200, "OK", "application/json", writer.getWritten(), res_buf);
             } else {
@@ -15322,7 +15390,7 @@ pub const HttpServer = struct {
         try writeExtText(writer, id_val, w.buffered());
     }
 
-    /// mDNS lease hook: the first tick after DHCP probes kaos.local, the next ones announce it.
+    /// mDNS lease hook: the first tick after DHCP probes kyaotik.local, the next ones announce it.
     /// Call once per main-loop pass: finishes a background Instella download (init on the BSP).
     pub fn backgroundTick(self: *HttpServer) void {
         _ = self;
@@ -15461,7 +15529,7 @@ pub const HttpServer = struct {
                         if (packet.len >= 14 + ihl_bytes + 8) {
                             const udp = net_mod.UdpHeader.fromSlice(packet[14 + ihl_bytes ..]) orelse return false;
                             const dst_port = std.mem.bigToNative(u16, udp.dst_port);
-                            // mDNS: kaos.local / _http._tcp.local. Nothing else may answer group traffic.
+                            // mDNS: kyaotik.local / _http._tcp.local. Nothing else may answer group traffic.
                             if (is_mdns) {
                                 if (dst_port != mdns_mod.PORT) return false;
                                 const r = if (mdns_responder) |*m| m else return false;
@@ -15868,7 +15936,6 @@ test "http: extractDirectUrl" {
     try std.testing.expectEqualStrings("https://ziglang.org/download/", extractDirectUrl("Please scrape https://ziglang.org/download/.").?);
     try std.testing.expect(extractDirectUrl("What is the latest news on AI?") == null);
 }
-
 
 /// Background Instella URL load (ap_pool background core). Module state: one download at a time.
 const InstellaDl = struct {

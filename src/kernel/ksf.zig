@@ -5,7 +5,9 @@
 const std = @import("std");
 
 pub const KSF_MAGIC: u32 = 0x46534F4B; // "KOSF" (little-endian: 0x4B, 0x4F, 0x53, 0x46)
-pub const KSF_VERSION: u32 = 1;
+/// 2: MergeDesc.rank holds a token-pool offset when len > 24 (long merges). 1: rank is the index.
+pub const KSF_VERSION: u32 = 2;
+pub const KSF_VERSION_MIN: u32 = 1;
 pub const HP_VERSION: u32 = 4;
 pub const HP_OFFSET: usize = 232;
 pub const INKLING2_CFG_OFFSET: usize = 312;
@@ -188,7 +190,7 @@ pub const Header = extern struct {
     integrity: Integrity = .{},
 
     pub fn isValid(self: *const Header) bool {
-        return self.magic == KSF_MAGIC and self.version == KSF_VERSION;
+        return self.magic == KSF_MAGIC and self.version >= KSF_VERSION_MIN and self.version <= KSF_VERSION;
     }
 
     pub fn hasHparams(self: *const Header) bool {
@@ -341,7 +343,35 @@ pub const MergeDesc = extern struct {
         const l = @min(@as(usize, self.len), self.text.len);
         return self.text[0..l];
     }
+
+    /// Full merge bytes. A merge longer than `text` keeps its 24-byte prefix inline, its full length in
+    /// `len` and its token-pool offset in `rank` (rank is the descriptor index, so it is free to reuse).
+    pub fn fullText(self: *const MergeDesc, pool: []const u8) []const u8 {
+        if (self.len > self.text.len and @as(usize, self.rank) + self.len <= pool.len) return pool[self.rank..][0..self.len];
+        return self.getText();
+    }
 };
+
+test "KSF: version 1 and 2 headers are valid, 3 is not" {
+    var h = Header{ .version = 1 };
+    try std.testing.expect(h.isValid());
+    h.version = 2;
+    try std.testing.expect(h.isValid());
+    h.version = 3;
+    try std.testing.expect(!h.isValid());
+}
+
+test "MergeDesc.fullText reads a long merge from the pool" {
+    const long = "\u{0120}Illegal ArgumentException";
+    const pool = "xx" ++ long;
+    var m = MergeDesc{ .rank = 2, .len = long.len };
+    @memcpy(&m.text, long[0..24]);
+    try std.testing.expectEqualStrings(long, m.fullText(pool));
+    try std.testing.expectEqualStrings(long[0..24], m.fullText(""));
+    var s = MergeDesc{ .rank = 5, .len = 4 };
+    @memcpy(s.text[0..4], "Re e");
+    try std.testing.expectEqualStrings("Re e", s.fullText(pool));
+}
 
 comptime {
     if (@sizeOf(MergeDesc) != 32) {
@@ -409,8 +439,8 @@ pub const VerifyError = error{ TooSmall, BadMagic, UnsupportedHpVersion, SizeMis
 /// and the hp_version 3 LFM3 sliding-window settings.
 pub fn parseHpBlock(blob: []const u8) VerifyError!HpBlock {
     if (blob.len < SECTOR_SIZE) return error.TooSmall;
-    if (std.mem.readInt(u32, blob[0..4], .little) != KSF_MAGIC or
-        std.mem.readInt(u32, blob[4..8], .little) != KSF_VERSION) return error.BadMagic;
+    const ver = std.mem.readInt(u32, blob[4..8], .little);
+    if (std.mem.readInt(u32, blob[0..4], .little) != KSF_MAGIC or ver < KSF_VERSION_MIN or ver > KSF_VERSION) return error.BadMagic;
     const hp_ver = std.mem.readInt(u32, blob[HP_OFFSET..][0..4], .little);
     if (hp_ver > HP_VERSION) return error.UnsupportedHpVersion;
     if (hp_ver == 0) return .{ .hp_version = 0 };
@@ -492,14 +522,16 @@ pub fn verifyPrefix(head: []const u8, file_len: u64, min_membrane_bytes: u32) Ve
     const tt: usize = @as(usize, h.tensor_table_lba) * SECTOR_SIZE;
     for (0..h.tensor_count) |i| {
         const d = std.mem.bytesToValue(TensorDesc, blob[tt + i * @sizeOf(TensorDesc) ..][0..@sizeOf(TensorDesc)]);
-        if (d.lba_offset == 0 or d.lba_offset + d.lba_count > n_sec) return error.TensorOutOfBounds;
+        const t_end = std.math.add(u64, d.lba_offset, d.lba_count) catch return error.TensorOutOfBounds;
+        if (d.lba_offset == 0 or t_end > n_sec) return error.TensorOutOfBounds;
         if (d.byte_size > d.lba_count * SECTOR_SIZE) return error.TensorUndersized;
     }
 
     if (min_membrane_bytes > 0) {
         if (h.plastic_membrane_lba == 0 or h.plastic_membrane_bytes < min_membrane_bytes) return error.NoMembrane;
         const sectors = (@as(u64, h.plastic_membrane_bytes) + SECTOR_SIZE - 1) / SECTOR_SIZE;
-        if (h.plastic_membrane_lba + sectors > n_sec) return error.MembraneOutOfBounds;
+        const m_end = std.math.add(u64, h.plastic_membrane_lba, sectors) catch return error.MembraneOutOfBounds;
+        if (m_end > n_sec) return error.MembraneOutOfBounds;
     }
     return h;
 }

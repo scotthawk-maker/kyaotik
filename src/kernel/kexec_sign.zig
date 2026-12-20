@@ -3,7 +3,7 @@
 //! Kyaotik hands over to a live-staged kernel (kaos_stage_kernel + kaos_kexec_handover, the stage tool's
 //! execute_now shortcut, or POST /api/kexec) only when an Ed25519 signature over the exact staged
 //! bytes verifies against the public key compiled into the running kernel. The private key lives only
-//! on the build machine (tools/kaos_sign_kernel.py, ~/.kaos/kexec_ed25519.key).
+//! on the build machine (tools/kyaotik_sign_kernel.py, ~/.kyaotik/kexec_ed25519.key).
 //!
 //! Scope: this guards the live-swap path. Images loaded by firmware at PXE boot are outside Kyaotik's
 //! control (that path is protected by the netboot host, or later UEFI Secure Boot).

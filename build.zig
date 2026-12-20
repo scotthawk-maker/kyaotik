@@ -3,8 +3,9 @@ const std = @import("std");
 /// Builds a `build_options` module exposing the consumer feature flags to Zig source
 /// (`@import("build_options")`). Gated modules (genomics/Chimera, the Wasm engine, the
 /// upstream cloud gateway) are dropped from a binary whose flags are false.
-fn featureOptions(b: *std.Build, genomics: bool, wasm: bool, upstream: bool, gfx: bool, auth_reset: bool, open_core: bool, finance: bool, homelab: bool, core_profile: bool, laya: bool, tier2: bool, instella: bool, sovereign: bool, embed: bool, timesfm: bool, asr: bool, net_native_first: bool) *std.Build.Module {
+fn featureOptions(b: *std.Build, genomics: bool, wasm: bool, upstream: bool, gfx: bool, auth_reset: bool, open_core: bool, finance: bool, homelab: bool, core_profile: bool, laya: bool, tier2: bool, instella: bool, sovereign: bool, embed: bool, timesfm: bool, asr: bool, net_native_first: bool, build_id: []const u8) *std.Build.Module {
     const opts = b.addOptions();
+    opts.addOption([]const u8, "build", build_id);
     opts.addOption(bool, "net_native_first", net_native_first);
     // Optional Brave Search key for web research; read from the environment so it never lives in source.
     opts.addOption([]const u8, "brave_api_key", b.graph.environ_map.get("BRAVE_API_KEY") orelse "");
@@ -79,9 +80,15 @@ pub fn build(b: *std.Build) void {
     // the NIC and a background core (AP 2) runs LAN downloads (~216 MB/s vs 3-4 MB/s on SNP). Falls back to SNP
     // when the NIC is not Realtek or the native driver gets no link or DHCP lease. -Dnet-native-first=false = SNP only.
     const net_native_first = b.option(bool, "net-native-first", "Native Realtek driver before UEFI SNP (SNP fallback; default true)") orelse true;
-    const consumer_opts = featureOptions(b, genomics, wasm, upstream, gfx, auth_reset, open_core, finance, homelab, core_profile, laya, tier2, instella, sovereign, embed, timesfm, asr, net_native_first);
+    const build_id = b.option([]const u8, "build-id", "Short git commit reported by /health") orelse blk: {
+        var code: u8 = 0;
+        const out = b.runAllowFail(&.{ "git", "rev-parse", "--short", "HEAD" }, &code, .ignore) catch break :blk "unknown";
+        const trimmed = std.mem.trim(u8, out, " \t\r\n");
+        break :blk if (trimmed.len > 0) trimmed else "unknown";
+    };
+    const consumer_opts = featureOptions(b, genomics, wasm, upstream, gfx, auth_reset, open_core, finance, homelab, core_profile, laya, tier2, instella, sovereign, embed, timesfm, asr, net_native_first, build_id);
     // Tests and the host emulator exercise every subsystem, so they always build full.
-    const full_opts = featureOptions(b, true, true, true, true, false, true, test_finance, false, false, true, true, true, true, true, true, true, false);
+    const full_opts = featureOptions(b, true, true, true, true, false, true, test_finance, false, false, true, true, true, true, true, true, true, false, build_id);
 
     // 1. Core Kaos Module (consumer feature set: drives the host emulator, wallet, and UEFI image)
     const kaos_mod = b.createModule(.{
@@ -300,19 +307,35 @@ pub fn build(b: *std.Build) void {
     if (b.args) |args| run_ksf_verify.addArgs(args);
     b.step("ksf-verify", "Verify a .ksf image layout (zig build ksf-verify -- file.ksf)").dependOn(&run_ksf_verify.step);
 
-    // Appliance media: zig build image -- --ksf reese.ksf [--efi ...] [--out kaos.img]
+    const ksf_tokcheck_exe = b.addExecutable(.{
+        .name = "ksf-tokcheck",
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("tools/ksf_tokcheck.zig"),
+            .target = b.graph.host,
+            .optimize = .ReleaseSafe,
+            .imports = &.{
+                .{ .name = "ksf", .module = b.createModule(.{ .root_source_file = b.path("src/kernel/ksf.zig") }) },
+                .{ .name = "bpe", .module = b.createModule(.{ .root_source_file = b.path("src/kernel/bpe.zig") }) },
+            },
+        }),
+    });
+    const run_ksf_tokcheck = b.addRunArtifact(ksf_tokcheck_exe);
+    if (b.args) |args| run_ksf_tokcheck.addArgs(args);
+    b.step("ksf-tokcheck", "Tokenize lines with a .ksf tokenizer, cut vs full merges (zig build ksf-tokcheck -- file.ksf lines.txt)").dependOn(&run_ksf_tokcheck.step);
+
+    // Appliance media: zig build image -- --ksf reese.ksf [--efi ...] [--out kyaotik.img]
     const image_mod = b.createModule(.{
-        .root_source_file = b.path("tools/kaos_image.zig"),
+        .root_source_file = b.path("tools/kyaotik_image.zig"),
         .target = b.graph.host,
         .optimize = .ReleaseSafe,
     });
     image_mod.addImport("kaos", kaos_full_mod);
-    const image_exe = b.addExecutable(.{ .name = "kaos-image", .root_module = image_mod });
+    const image_exe = b.addExecutable(.{ .name = "kyaotik-image", .root_module = image_mod });
     const run_image = b.addRunArtifact(image_exe);
     run_image.step.dependOn(&install_uefi.step); // package the BOOTX64.EFI from this build
     if (b.args) |args| run_image.addArgs(args);
-    b.step("image", "Build kaos.img (MBR + FAT32 ESP + KaOS metadata + Reese in slot 1)").dependOn(&run_image.step);
-    const image_test_mod = b.createModule(.{ .root_source_file = b.path("tools/kaos_image.zig"), .target = target, .optimize = optimize });
+    b.step("image", "Build kyaotik.img (MBR + FAT32 ESP + Kyaotik metadata + Reese in slot 1)").dependOn(&run_image.step);
+    const image_test_mod = b.createModule(.{ .root_source_file = b.path("tools/kyaotik_image.zig"), .target = target, .optimize = optimize });
     image_test_mod.addImport("kaos", kaos_full_mod);
     test_step.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = image_test_mod })).step);
     // Forge curriculum judge: zig build astra-eval -- --tasks tasks.jsonl [--out results.jsonl] [--vm astra-zig]

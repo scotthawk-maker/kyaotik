@@ -1,9 +1,9 @@
-//! mDNS responder (RFC 6762 / 6763): answers `kaos.local` A and `_http._tcp.local` service
-//! discovery so a browser finds the appliance at http://kaos.local:8080 with zero config.
+//! mDNS responder (RFC 6762 / 6763): answers `kyaotik.local` A and `_http._tcp.local` service
+//! discovery so a browser finds the appliance at http://kyaotik.local:8080 with zero config.
 //! Pure wire format, zero allocation. The packet loop owns framing and time (http.zig).
 //!
-//! Naming: probe `kaos.local` once after the lease. A conflicting answer while probing means
-//! another host owns it, so take `kaos-<last 2 MAC bytes>.local` and probe again. Once announced
+//! Naming: probe `kyaotik.local` once after the lease. A conflicting answer while probing means
+//! another host owns it, so take `kyaotik-<last 2 MAC bytes>.local` and probe again. Once announced
 //! we keep the name and re-announce (at most 1/s) when someone else claims it.
 const std = @import("std");
 
@@ -46,8 +46,8 @@ pub const Responder = struct {
 
     pub fn init(mac: [6]u8, ip: [4]u8, port: u16) Responder {
         var r = Responder{ .mac = mac, .ip = ip, .port = port };
-        @memcpy(r.label_buf[0..4], "kaos");
-        r.label_len = 4;
+        @memcpy(r.label_buf[0..7], "kyaotik");
+        r.label_len = 7;
         return r;
     }
 
@@ -64,7 +64,7 @@ pub const Responder = struct {
     }
 
     fn takeFallbackName(self: *Responder) void {
-        self.label_len = (std.fmt.bufPrint(&self.label_buf, "kaos-{x:0>2}{x:0>2}", .{ self.mac[4], self.mac[5] }) catch unreachable).len;
+        self.label_len = (std.fmt.bufPrint(&self.label_buf, "kyaotik-{x:0>2}{x:0>2}", .{ self.mac[4], self.mac[5] }) catch unreachable).len;
     }
 
     /// Reply for a query addressed to us, or null. Silent until the name is announced.
@@ -366,11 +366,11 @@ fn parse(msg: []const u8) !Parsed {
     return p;
 }
 
-test "mdns: kaos.local A query gets the node address" {
+test "mdns: kyaotik.local A query gets the node address" {
     const r = announced();
     var qb: [128]u8 = undefined;
     var out: [512]u8 = undefined;
-    const n = r.answer(query(&qb, "kaos.local", T_A, C_IN), &out).?;
+    const n = r.answer(query(&qb, "kyaotik.local", T_A, C_IN), &out).?;
     const p = try parse(out[0..n]);
     try testing.expectEqual(@as(u16, 1), p.an);
     try testing.expectEqual(@as(u16, 0), p.ar);
@@ -381,7 +381,7 @@ test "mdns: case-insensitive name and QU bit are accepted" {
     const r = announced();
     var qb: [128]u8 = undefined;
     var out: [512]u8 = undefined;
-    const p = try parse(out[0..r.answer(query(&qb, "KaOS.LOCAL", T_ANY, C_IN | QU), &out).?]);
+    const p = try parse(out[0..r.answer(query(&qb, "KyAoTiK.LOCAL", T_ANY, C_IN | QU), &out).?]);
     try testing.expectEqual(IP, p.a_ip.?);
 }
 
@@ -393,21 +393,21 @@ test "mdns: _http._tcp.local PTR browse returns the instance plus SRV, TXT and A
     try testing.expectEqual(@as(u16, 1), p.an);
     try testing.expectEqual(@as(u16, 3), p.ar);
     try testing.expectEqual(T_PTR, p.types[0]);
-    try testing.expectEqualStrings("kaos._http._tcp.local", p.ptr_target[0..p.ptr_len]);
+    try testing.expectEqualStrings("kyaotik._http._tcp.local", p.ptr_target[0..p.ptr_len]);
     try testing.expectEqual(@as(u16, 8080), p.srv_port.?);
     try testing.expectEqual(IP, p.a_ip.?);
 }
 
 test "mdns: compressed second question is resolved through its pointer" {
     const r = announced();
-    // Q1: _http._tcp.local PTR. Q2: "kaos" + pointer to "local" inside Q1 (offset 12 + 1+5 + 1+4).
+    // Q1: _http._tcp.local PTR. Q2: "kyaotik" + pointer to "local" inside Q1 (offset 12 + 1+5 + 1+4).
     var qb: [128]u8 = undefined;
     var w = Writer{ .out = &qb };
     try w.header(0, 2, 0, 0, 0);
     try w.name(SERVICE);
     try w.int16(T_PTR);
     try w.int16(C_IN);
-    try w.bytes(&[_]u8{ 4, 'k', 'a', 'o', 's', 0xC0, 12 + 6 + 5 });
+    try w.bytes(&[_]u8{ 7, 'k', 'y', 'a', 'o', 't', 'i', 'k', 0xC0, 12 + 6 + 5 });
     try w.int16(T_A);
     try w.int16(C_IN);
     var out: [512]u8 = undefined;
@@ -422,7 +422,7 @@ test "mdns: ignores other names, responses, probing phase and malformed packets"
     var out: [512]u8 = undefined;
     try testing.expectEqual(@as(?usize, null), r.answer(query(&qb, "printer.local", T_A, C_IN), &out));
     var resp = qb;
-    const q = query(&resp, "kaos.local", T_A, C_IN);
+    const q = query(&resp, "kyaotik.local", T_A, C_IN);
     resp[2] = 0x84; // QR set: a response, not a query
     try testing.expectEqual(@as(?usize, null), r.answer(q, &out));
     try testing.expectEqual(@as(?usize, null), r.answer(q[0..11], &out));
@@ -430,7 +430,7 @@ test "mdns: ignores other names, responses, probing phase and malformed packets"
     const loop = [_]u8{ 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0xC0, 12, 0, 1, 0, 1 };
     try testing.expectEqual(@as(?usize, null), r.answer(&loop, &out));
     r.phase = .probing;
-    try testing.expectEqual(@as(?usize, null), r.answer(query(&qb, "kaos.local", T_A, C_IN), &out));
+    try testing.expectEqual(@as(?usize, null), r.answer(query(&qb, "kyaotik.local", T_A, C_IN), &out));
 }
 
 test "mdns: lease tick probes, then announces every record after the wait" {
@@ -442,7 +442,7 @@ test "mdns: lease tick probes, then announces every record after the wait" {
     try testing.expectEqual(@as(u16, 1), be16(out[8..10])); // proposed A in authority
     var rd = Reader{ .msg = out[0..n], .pos = 12 };
     var nb: [256]u8 = undefined;
-    try testing.expectEqualStrings("kaos.local", rd.name(&nb).?);
+    try testing.expectEqualStrings("kyaotik.local", rd.name(&nb).?);
     try testing.expectEqual(T_ANY, rd.int16().?);
     try testing.expectEqual(C_IN | QU, rd.int16().?);
     try testing.expectEqual(@as(?usize, null), r.tick(1000 + PROBE_WAIT_MS - 1, &out));
@@ -460,29 +460,29 @@ fn foreignClaim(buf: []u8, host: []const u8, ip: [4]u8) []const u8 {
     return buf[0..w.pos];
 }
 
-test "mdns: collision while probing falls back to kaos-<MAC4>.local" {
+test "mdns: collision while probing falls back to kyaotik-<MAC4>.local" {
     var r = Responder.init(MAC, IP, 8080);
     var out: [512]u8 = undefined;
     var cb: [128]u8 = undefined;
     _ = r.tick(0, &out);
-    try testing.expectEqual(@as(?usize, null), r.onResponse(foreignClaim(&cb, "kaos.local", .{ 10, 10, 1, 50 }), 10, &out));
-    try testing.expectEqualStrings("kaos-d473", r.label());
+    try testing.expectEqual(@as(?usize, null), r.onResponse(foreignClaim(&cb, "kyaotik.local", .{ 10, 10, 1, 50 }), 10, &out));
+    try testing.expectEqualStrings("kyaotik-d473", r.label());
     try testing.expectEqual(Phase.idle, r.phase);
     const n = r.tick(20, &out).?; // probes the fallback name
     var rd = Reader{ .msg = out[0..n], .pos = 12 };
     var nb: [256]u8 = undefined;
-    try testing.expectEqualStrings("kaos-d473.local", rd.name(&nb).?);
+    try testing.expectEqualStrings("kyaotik-d473.local", rd.name(&nb).?);
     // Our own address in someone's cache is not a conflict.
-    try testing.expect(!r.conflicts(foreignClaim(&cb, "kaos-d473.local", IP)));
+    try testing.expect(!r.conflicts(foreignClaim(&cb, "kyaotik-d473.local", IP)));
 }
 
 test "mdns: announced name is defended at most once per second" {
     var r = announced();
     var out: [512]u8 = undefined;
     var cb: [128]u8 = undefined;
-    const claim = foreignClaim(&cb, "kaos.local", .{ 10, 10, 1, 50 });
+    const claim = foreignClaim(&cb, "kyaotik.local", .{ 10, 10, 1, 50 });
     try testing.expect(r.onResponse(claim, 5000, &out) != null);
     try testing.expectEqual(@as(?usize, null), r.onResponse(claim, 5500, &out));
     try testing.expect(r.onResponse(claim, 6000, &out) != null);
-    try testing.expectEqualStrings("kaos", r.label());
+    try testing.expectEqualStrings("kyaotik", r.label());
 }

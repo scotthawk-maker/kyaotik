@@ -1,6 +1,6 @@
-# KaOS-Z Hardware Driver Suite
+# Kyaotik-Z Hardware Driver Suite
 
-This directory contains the KaOS-Z hardware driver specifications and compiler tooling.
+This directory contains the Kyaotik-Z hardware driver specifications and compiler tooling.
 
 ## Files
 

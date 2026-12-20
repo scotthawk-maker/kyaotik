@@ -2293,7 +2293,7 @@ pub const Model = struct {
 
         const merge_strings = try alloc.alloc([]const u8, merge_descs.len);
         for (merge_descs, 0..) |*md, idx| {
-            merge_strings[idx] = md.getText();
+            merge_strings[idx] = md.fullText(token_pool);
         }
 
         var tok = try bpe.Tokenizer.init(alloc, token_strings, token_types, merge_strings);

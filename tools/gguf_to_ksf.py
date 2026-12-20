@@ -20,7 +20,7 @@ if sys.stdout.encoding != 'utf-8':
         pass
 
 KSF_MAGIC = 0x46534F4B  # "KOSF"
-KSF_VERSION = 1
+KSF_VERSION = 2  # 2: long merges in the token pool (MergeDesc.rank = pool offset when len > 24)
 SECTOR_SIZE = 4096
 COPY_CHUNK = 16 * 1024 * 1024  # tensor stream chunk
 TOKEN_MAX, MERGE_MAX = 48, 24  # TokenDesc / MergeDesc inline byte capacity (ksf.zig)
@@ -222,7 +222,7 @@ def convert_gguf_to_ksf(gguf_path: str, ksf_path: str, quant: str = None):
         rope_base = metadata.get(f"{arch}.rope.freq_base", 1000000.0 if is_lfm else 10000.0)
         rms_eps = metadata.get(f"{arch}.attention.layer_norm_rms_epsilon", 1e-5 if is_lfm else 1e-6)
         rope_neox = is_lfm or arch in ("qwen2", "qwen2.5", "qwen3", "qwen35", "qwen3.8", "spark2_5", "timesfm25")
-        hp_flags = (1 if rope_neox else 0) | (2 if arch == "llada" else 0)
+        hp_flags = (1 if rope_neox else 0) | (2 if arch in ("llada", "lfm2enc") else 0)
         n_experts_used = metadata.get(f"{arch}.expert_used_count", 0) or 0
         eos_id = metadata.get("tokenizer.ggml.eos_token_id", 2)
         # LFM3 sliding-window settings (hp_version 3); Inkling 2 / Loop config (hp_version 4).
@@ -311,6 +311,11 @@ def convert_gguf_to_ksf(gguf_path: str, ksf_path: str, quant: str = None):
             if len(token_b) > TOKEN_MAX:
                 pool_off[tid] = len(token_pool)
                 token_pool += token_b
+        merge_pool_off = {}  # long merges share the pool: MergeDesc.rank holds the offset, len the full length
+        for mid, m_b in enumerate(merge_strings):
+            if len(m_b) > MERGE_MAX:
+                merge_pool_off[mid] = len(token_pool)
+                token_pool += m_b
         pool_lba = merge_table_lba + merge_table_sectors
         pool_sectors = (len(token_pool) + SECTOR_SIZE - 1) // SECTOR_SIZE
 
@@ -381,7 +386,7 @@ def convert_gguf_to_ksf(gguf_path: str, ksf_path: str, quant: str = None):
 
             # hp_version, n_kv_head, head_dim, rope_base, rms_eps, hp_flags, n_experts_used (offset 232)
             struct.pack_into('<IIIffII', hdr_bytes, 232, hp_version, n_kv, head_dim, rope_base, rms_eps, hp_flags, n_experts_used)
-            print(f"   └─ Attention: kv_heads={n_kv} head_dim={head_dim or n_embd // n_head} rope_base={rope_base} eps={rms_eps} neox={rope_neox} causal={arch != 'llada'}")
+            print(f"   └─ Attention: kv_heads={n_kv} head_dim={head_dim or n_embd // n_head} rope_base={rope_base} eps={rms_eps} neox={rope_neox} causal={not hp_flags & 2}")
             if hp_version >= 3:
                 # sliding_window, swa_pattern, rope_base_swa (offset 296, hp_version 3)
                 struct.pack_into('<IIf', hdr_bytes, 296, sliding_window, swa_pattern, rope_base_swa)
@@ -442,12 +447,14 @@ def convert_gguf_to_ksf(gguf_path: str, ksf_path: str, quant: str = None):
 
             # --- 4. Write BPE Merge Descriptor Table (32 bytes each) ---
             print(f"   ├─ Writing {merge_count} merge descriptors...")
-            truncation_report("merge", merge_strings, MERGE_MAX)
+            if merge_pool_off:
+                print(f"   ├─ {len(merge_pool_off)} merges longer than {MERGE_MAX} B kept whole in the overflow pool")
             merge_buf = bytearray(merge_table_sectors * SECTOR_SIZE)
             for mid, m_b in enumerate(merge_strings):
                 desc_offset = mid * MERGE_DESC_SIZE
                 mlen = min(len(m_b), MERGE_MAX)
-                struct.pack_into('<IH2s', merge_buf, desc_offset, mid, mlen, b'\x00'*2)
+                rank, full = (merge_pool_off[mid], len(m_b)) if mid in merge_pool_off else (mid, mlen)
+                struct.pack_into('<IH2s', merge_buf, desc_offset, rank, full, b'\x00'*2)
                 merge_buf[desc_offset + 8 : desc_offset + 8 + mlen] = m_b[:mlen]
             out_f.write(merge_buf)
             pool_buf = bytes(token_pool) + b'\x00' * (pool_sectors * SECTOR_SIZE - len(token_pool))

@@ -21,7 +21,7 @@ machines, and it also bounds what Kyaotik can safely change (see §7).
  └─ BOOTX64.EFI  src/uefi_entry.zig      switch to private 2 MiB .bss stack
     └─ uefi_boot.main()                  src/kernel/uefi_boot.zig
        ├─ CPU / memory / PCI / storage probe
-       ├─ ConsensusEngine (8 MiB static heap) + KaOS-BFS (own static store)
+       ├─ ConsensusEngine (8 MiB static heap) + Kyaotik BFS (own static store)
        ├─ disk-consent gate → mount or RAM-only
        ├─ NIC: native Realtek → SNP fallback (Intel e1000 driver also present), then DHCP
        └─ poll loop: packets → HttpServer (HTTP, /mcp, SSE), timers
@@ -47,7 +47,7 @@ machines, and it also bounds what Kyaotik can safely change (see §7).
 5. **Storage probe** (`storage.zig`). Picks the largest whole disk exposed through UEFI
    Block I/O. Nothing is written at this point (§5).
 6. **Engine and filesystem.** `ConsensusEngine` (Clifford attractor pacer, Q16.16 fixed
-   point) is initialised on the 8 MiB static kernel heap (`allocator.zig`). KaOS-BFS uses
+   point) is initialised on the 8 MiB static kernel heap (`allocator.zig`). Kyaotik BFS uses
    its own fixed `.bss` store (`bfs/fs.zig`, `bfs/types.zig: Store`), not the heap.
 7. **Disk-consent gate** (§5), then the Ghost Vault (a small key/epoch record in an
    `EfiRuntimeServicesData` page, sealed to disk only on an owned disk).
@@ -105,7 +105,7 @@ goes through the DHCP gateway (`upstream.nextHop`).
 ## 4. Pairing and sessions
 
 The default build (`-Dopen-core=true`) boots **open** on the LAN until an agent token is
-enrolled with `kaos_auth_enroll` (see `AUTH_AGENT_TOKEN.md`). After enrollment, clients send
+enrolled with `kyaotik_auth_enroll` (see `AUTH_AGENT_TOKEN.md`). After enrollment, clients send
 `Authorization: Bearer <token>` and only a short read-only tool list stays open.
 
 A `-Dopen-core=false` build boots locked and needs physical pairing:
@@ -116,11 +116,11 @@ A `-Dopen-core=false` build boots locked and needs physical pairing:
 | Cable pulse | Unplug the Ethernet cable for ≥ 2.5 s during a pairing window (`physical_auth.updateLinkState`). |
 
 Sessions do not expire when idle (`SESSION_IDLE_TIMEOUT_MS = 0`); end one with
-`kaos_auth_revoke` or rotate the token with `kaos_auth_rotate`. Privileged REST routes go
+`kyaotik_auth_revoke` or rotate the token with `kyaotik_auth_rotate`. Privileged REST routes go
 through `rejectUnauthorizedWrite` (token plus a JSON content type, as a CSRF guard); sensitive
 reads through `rejectUnpaired`.
 
-## 5. Storage: KaOS-BFS and the disk-consent gate
+## 5. Storage: Kyaotik BFS and the disk-consent gate
 
 **The gate** (`storage.zig: detectPartitionType`, `BlockDevice.owned`):
 
@@ -128,12 +128,12 @@ reads through `rejectUnpaired`.
 |---|---|
 | GPT header at LBA 1, or an MBR at LBA 0 with partition entries (incl. `0xEE` protective) | Not owned. RAM-only. |
 | Nothing recognisable | Not owned. RAM-only. |
-| A KaOS-BFS superblock and no partition table | Owned: mounted, journal replayed. |
+| A Kyaotik BFS superblock and no partition table | Owned: mounted, journal replayed. |
 
 The partition-table check runs *before* the superblock check, so a disk an older build
 wrote a superblock onto, but whose partitions are intact, is still left alone.
 `writeSectors` refuses every write to a disk that is not owned. A disk becomes owned
-only through `kaos_storage_format` / `POST /api/storage/format` from a paired session.
+only through `kyaotik_storage_format` / `POST /api/storage/format` from a paired session.
 A disk with a partition table additionally requires `confirm_wipe_legacy: true`, and is
 then wiped: LBA 0, the primary GPT entries (LBA 2–33) and the backup GPT (last 33 sectors).
 
@@ -191,7 +191,7 @@ and tool calls on the Tier-2 lane); `/v1/models` lists only models that can answ
 
 | Component | Reality |
 |---|---|
-| `crypto/tensor_engine.zig` | 32→16→4 int8 MLP, procedurally generated weights, AVX2. Exposed as `mkaos_tensor_infer` (~88 ns). Not in the packet path. |
+| `crypto/tensor_engine.zig` | 32→16→4 int8 MLP, procedurally generated weights, AVX2. Exposed as `kyaotik_tensor_infer` (~88 ns). Not in the packet path. |
 | `kernel/llm.zig`, `bpe.zig` | **Real LLM inference on the CPU.** In-memory GGUF index (zero-copy), Qwen2 / Llama forward pass (RMSNorm, RoPE NEOX/normal, GQA, QKV bias, SwiGLU), K-quant dot products with int8-quantized activations (Q4_K, Q6_K) plus Q8_0/Q4_0/F16/F32, byte-level BPE tokenizer with the Qwen2 pre-tokenizer. Checked against llama.cpp on Qwen2.5-1.5B-Instruct Q4_K_M: identical tokenization and greedy output except at near-tied logits. |
 | `kernel/llm_service.zig` | Loads the GGUF from the host's ext4 partition into RAM (UEFI pages) in ~40 ms slices, indexes it, and runs generation jobs one layer per main-loop tick. Matrix-vector products are split across all cores with UEFI MP services. |
 | `kernel/transformer.zig` | Tiny synthetic-weight benchmark network; no longer reachable from the kernel's HTTP API. |
@@ -210,9 +210,9 @@ and tool calls on the Tier-2 lane); `/v1/models` lists only models that can answ
 - **Miner, wallet and trading tools**: not in the default image. Build with
   `-Dfinance=true` to include them.
 
-## 10. KaOS-BFS: BeOS-Inspired Filesystem & Smart Folders (`src/bfs/`)
+## 10. Kyaotik BFS: BeOS-Inspired Filesystem & Smart Folders (`src/bfs/`)
 
-KaOS-BFS borrows the idea of Dominic Giampaolo's **BeOS File System (BFS)**: files carry
+Kyaotik BFS borrows the idea of Dominic Giampaolo's **BeOS File System (BFS)**: files carry
 typed attributes, some attributes are indexed, and queries find files by attribute. It is
 much smaller than BeOS BFS. It is an in-RAM store backed by a logical journal, not an
 on-disk B+tree filesystem.
@@ -231,13 +231,13 @@ on-disk B+tree filesystem.
   A bare number is an `Int`. A quoted value is a `String`. Similarity forms:
   `embedding ~ [0.1, 0.2, ...] within 0.9` (16-dim `Vector`, default threshold 0.70) and
   `emb ~ "free text" within 0.5`. The `emb` form uses a RAM-only 256-dim side table that
-  `kaos_embed_index` fills with the embed model (`emb_table.zig`). It is lost at reboot.
+  `kyaotik_embed_index` fills with the embed model (`emb_table.zig`). It is lost at reboot.
   The 16-dim `embedding` attribute that file writes set is a keyword one-hot tag
   (`neural_bfs.zig: computeSemanticLatent`), not a learned embedding.
 - **Smart folders**: a smart folder is a real directory node (`InodeType.SmartFolder`).
   Each listing or lookup re-runs its query (pull, not push). Create one with
-  `kaos_exec` `mkquery <name> <query>` (default parent `/kos/views`).
-  `kaos_bfs_attribute_query` is a one-shot, paginated query.
+  `kyaotik_exec` `mkquery <name> <query>` (default parent `/kos/views`).
+  `kyaotik_bfs_attribute_query` is a one-shot, paginated query.
 - **Journal** (`journal.zig`): records `mkdir`, `set_data`, `smart_folder`, `unlink`,
   `set_attr` and `remove_attr`, one operation per record (no multi-operation
   transactions). A write is durable after the commit barrier. Writes through the file
@@ -254,7 +254,7 @@ Tracker file).
 
 | Item | Limit |
 |---|---|
-| Persistence | Only on a KaOS-owned disk (§5). On a GPT/MBR disk everything is RAM-only and lost at reboot: files, attributes, smart folders and enrolled tokens. |
+| Persistence | Only on a Kyaotik-owned disk (§5). On a GPT/MBR disk everything is RAM-only and lost at reboot: files, attributes, smart folders and enrolled tokens. |
 | Inodes | 4096 |
 | File size | 16 KB max. 4 MB of file data in total, and only 48 files can be larger than 4 KB. |
 | Names | File name ≤ 64 B, attribute name ≤ 32 B, 12288 attributes in total |

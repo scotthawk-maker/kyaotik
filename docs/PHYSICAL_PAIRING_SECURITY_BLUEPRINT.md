@@ -1,7 +1,7 @@
 # Kyaotik Zero-Trust Physical Presence & Ephemeral Pairing Architecture
 
 > **Historical document (written October 2026).** It does not describe the current release.
-> Out of date: bearer tokens do cross the LAN in plaintext HTTP headers (`Authorization: Bearer`, and once on `kaos_auth_enroll`), the graphical PIN/QR screen does not draw in the current image (`uefi_boot.zig` never assigns `global_fb`), so a locked boot prints the PIN and `/P/<pin>` URL as text on the UEFI boot console instead, the default build (`-Dopen-core=true`) boots open until an agent token is enrolled, and `rejectUnpaired` now checks enrolled token hashes too.
+> Out of date: bearer tokens do cross the LAN in plaintext HTTP headers (`Authorization: Bearer`, and once on `kyaotik_auth_enroll`), the graphical PIN/QR screen does not draw in the current image (`uefi_boot.zig` never assigns `global_fb`), so a locked boot prints the PIN and `/P/<pin>` URL as text on the UEFI boot console instead, the default build (`-Dopen-core=true`) boots open until an agent token is enrolled, and `rejectUnpaired` now checks enrolled token hashes too.
 > Current docs: [README](../README.md), [ARCHITECTURE](ARCHITECTURE.md), [SECURITY](SECURITY.md).
 
 ## Developer Reference Specification & Implementation Blueprint
@@ -53,7 +53,7 @@ The Physical-Presence Shield enforces four immutable hardware invariants:
 |                                                                         |
 | 1. Constant-Time Verification: std.crypto.timing_safe.compare           |
 | 2. Ephemeral Self-Destruct:   @memset(&global_pairing_pin, 0)           |
-| 3. Ring 0 Token Generation:   128-bit RDRAND -> "kaos_agent_<32 hex>"   |
+| 3. Ring 0 Token Generation:   128-bit RDRAND -> "kyaotik_agent_<32 hex>"   |
 | 4. Quarantine Unlock:         Unlocks Mutators, Reboots & State Writes  |
 +-------------------------------------------------------------------------+
 ```
