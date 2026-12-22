@@ -59,6 +59,7 @@ pub const GenomicsService = struct {
 pub var global_genomics: GenomicsService = .{};
 
 test "GenomicsService: initialization and live read alignment" {
+    if (comptime !engine.has_fasta) return error.SkipZigTest; // sars_cov_2.fasta is not in the repo
     var svc = GenomicsService{};
     svc.ensureInitialized();
     try std.testing.expect(svc.total_bp > 29000);

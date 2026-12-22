@@ -683,7 +683,7 @@ fn getTimestampNs() u64 {
         return @intCast((c * 1_000_000_000) / f);
     } else {
         var ts: std.posix.timespec = undefined;
-        std.posix.clock_gettime(std.posix.CLOCK.MONOTONIC, &ts) catch return 0;
+        if (std.posix.system.clock_gettime(.MONOTONIC, &ts) != 0) return 0;
         return @as(u64, @intCast(ts.sec)) * 1_000_000_000 + @as(u64, @intCast(ts.nsec));
     }
 }
@@ -2200,14 +2200,21 @@ test "Two-Daemon Integration: Wire-Level Policy Gossip & Zero-In-Process Sync" {
         defer daemonL2.deinit();
         try daemonL2.bind();
 
-        // Node L1 sends policy packet over physical loopback UDP socket
-        try daemonL1.sendPolicyTo([_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }, 19482, &policy_pkt, 3000);
+        // Node L1 sends a Ghost-encrypted ping over the physical loopback UDP socket. (Not the
+        // policy packet: engineB already holds that policy from step 6, so it would be dropped as
+        // PolicyAlreadyActive and pollIncoming would return null.)
+        const ping = engineA.peer_table.buildPing(engineA.current_height, engineA.attractor.step_count, 3000);
+        try daemonL1.sendPacketTo([_]u8{ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }, 19482, &ping, 3000);
 
-        std.time.sleep(10 * std.time.ns_per_ms);
-
-        // Node L2 polls off physical loopback UDP socket
-        const udp_ingress = try daemonL2.pollIncoming(3010);
-        try std.testing.expect(udp_ingress != null);
+        // Node L2 polls off physical loopback UDP socket (up to ~1 s for the datagram to land)
+        const nap: std.posix.timespec = .{ .sec = 0, .nsec = 10 * std.time.ns_per_ms };
+        var udp_ingress: ?gossip_mod.IngressResult = null;
+        for (0..100) |_| {
+            udp_ingress = try daemonL2.pollIncoming(3010);
+            if (udp_ingress != null) break;
+            _ = std.posix.system.nanosleep(&nap, null);
+        }
+        try std.testing.expectEqual(@as(?gossip_mod.IngressResult, .AcceptedPing), udp_ingress);
     }
 }
 
@@ -4298,6 +4305,7 @@ test "llm: hp_version 0 LFM3 KSF keeps the 256 window, period 4, and 10000 SWA r
 }
 
 test "embed: Qwen3 last-token pooling known answer matches llama.cpp b12001" {
+    if (comptime !@import("build_options").has_tiny_qwen3_emb_gguf) return error.SkipZigTest; // fixtures/tiny-qwen3-emb.gguf is not in the repo
     const embed = kaos.kernel.embed;
     // tools/make_tiny_qwen3_emb_gguf.py: qwen3, d_model=64, 2 heads, 1 KV head,
     // head_dim=24 from attention.key_length (the D/H default would be 32), 2 layers,
@@ -4351,6 +4359,7 @@ test "embed: Qwen3 last-token pooling known answer matches llama.cpp b12001" {
 }
 
 test "embed: Qwen3 wide attn_q (n_head*head_dim > d_model) matches llama.cpp b12001" {
+    if (comptime !@import("build_options").has_tiny_qwen3_emb_wide_gguf) return error.SkipZigTest; // fixtures/tiny-qwen3-emb-wide.gguf is not in the repo
     const embed = kaos.kernel.embed;
     // tools/make_tiny_qwen3_emb_wide_gguf.py: qwen3, d_model=64, 4 heads, 2 KV heads,
     // head_dim=32 from attention.key_length, so the Q projection and the attention
@@ -4489,6 +4498,7 @@ fn serialPoolRun(_: ?*anyopaque, job: *kaos.kernel.llm.MatvecJob) void {
 }
 
 test "llm: GGUF forward() gives each layer its own KV slot (matches forwardBatch)" {
+    if (comptime !@import("build_options").has_tiny_llada_gguf) return error.SkipZigTest; // fixtures/tiny-llada.gguf is not in the repo
     const llm = kaos.kernel.llm;
     const blob align(64) = @embedFile("fixtures/tiny-llada.gguf").*;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -4507,6 +4517,7 @@ test "llm: GGUF forward() gives each layer its own KV slot (matches forwardBatch
 }
 
 test "llm: LLaDA forwardSeqBidir pool attention matches the 1-core loop" {
+    if (comptime !@import("build_options").has_tiny_llada_gguf) return error.SkipZigTest; // fixtures/tiny-llada.gguf is not in the repo
     const llm = kaos.kernel.llm;
     const blob align(64) = @embedFile("fixtures/tiny-llada.gguf").*;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
@@ -4526,6 +4537,7 @@ test "llm: LLaDA forwardSeqBidir pool attention matches the 1-core loop" {
 }
 
 test "llm: LLaDA forwardSeqBidir matches forward at S=1 and attends to later tokens" {
+    if (comptime !@import("build_options").has_tiny_llada_gguf) return error.SkipZigTest; // fixtures/tiny-llada.gguf is not in the repo
     const llm = kaos.kernel.llm;
     // Fixture: tools/make_tiny_llada_gguf.py (f32 llada, d_model=32, 4 heads, 2 layers, vocab=16).
     const blob align(64) = @embedFile("fixtures/tiny-llada.gguf").*;
@@ -15359,6 +15371,7 @@ test "Module 22: AVX2 SIMD ArgMax across 151,936 logits matches scalar argmax" {
 }
 
 test "Module 22: Qwen2 BPE vocabulary extraction from GGUF and token decoding" {
+    if (comptime !@import("build_options").has_tiny_qwen2_gguf) return error.SkipZigTest; // tiny-qwen2.gguf is not in the repo
     const vram_mod = kaos.kernel.vram;
     const tr = kaos.kernel.transformer;
 
@@ -15462,6 +15475,7 @@ test "Module 24: In-Kernel HTTP kaos_auth_revoke MCP tool revokes token, zeroes 
 }
 
 test "Module 25: GOP Immediate Scanout, KaOS-Z ReBAR Aperture & Qwen2 ArgMax Projection" {
+    if (comptime !@import("build_options").has_tiny_qwen2_gguf) return error.SkipZigTest; // tiny-qwen2.gguf is not in the repo
     // 1. Unconditional KaOS-Z and CMP 100-210 ReBAR Aperture
     const kz = kaos.kaos_z;
     const vram = kaos.kernel.vram;

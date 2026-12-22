@@ -270,6 +270,9 @@ class KaosZCompiler:
                 lines.append("    }")
                 lines.append("")
 
+            # zig fmt drops a blank line before a closing brace; match it so the drift guard passes.
+            if lines and lines[-1] == "":
+                lines.pop()
             lines.append("};")
             lines.append("")
 

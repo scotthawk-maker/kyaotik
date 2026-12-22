@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ZIG_VERSION: 0.16.0
+
+jobs:
+  drivers:
+    name: KaOS-Z driver drift guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # Same check as `zig build check-drivers`, without needing Zig.
+      - run: python tools/kz/check_drivers.py
+
+  test:
+    name: Tests (zig build test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - run: zig build test --summary all
+
+  uefi:
+    name: Build BOOTX64.EFI
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - run: zig build uefi -Doptimize=ReleaseSmall
+      - name: Report size and checksum
+        run: |
+          f=$(find zig-out -iname 'BOOTX64.efi' | head -n1)
+          test -n "$f" || { echo "BOOTX64.EFI not found in zig-out"; exit 1; }
+          size=$(stat -c %s "$f")
+          sum=$(sha256sum "$f" | cut -d' ' -f1)
+          echo "BOOTX64_PATH=$f" >> "$GITHUB_ENV"
+          {
+            echo "### BOOTX64.EFI"
+            echo ""
+            echo "| Size | SHA-256 |"
+            echo "|---|---|"
+            echo "| $size bytes ($((size / 1024)) KiB) | \`$sum\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "$sum  BOOTX64.EFI" > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BOOTX64-${{ github.sha }}
+          path: |
+            ${{ env.BOOTX64_PATH }}
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
